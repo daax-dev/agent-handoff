@@ -75,11 +75,13 @@ async function runInPane(
     writeFileSync(promptFile, prompt);
     stdin = ` < ${shellEscape(promptFile)}`;
   }
-  // The exit code is moved into place so that it is never read half-written
+  // The leading newline separates the output from a shell prompt that appears late.
+  // The exit code is moved into place so that it is never read half-written. The
+  // script itself always succeeds: see the fallback below.
   const partialFile = `${exitCodeFile}.partial`;
   writeFileSync(
     scriptFile,
-    `${fullCommand}${stdin}\necho $? > ${shellEscape(partialFile)} && mv -f ${shellEscape(partialFile)} ${shellEscape(exitCodeFile)}\n`,
+    `echo\n${fullCommand}${stdin}\necho $? > ${shellEscape(partialFile)} && mv -f ${shellEscape(partialFile)} ${shellEscape(exitCodeFile)}\n:\n`,
   );
 
   // Create new tmux window and get pane ID
@@ -92,7 +94,9 @@ async function runInPane(
 
   // Typing the command itself would truncate a long prompt and let the shell
   // interpret its tabs and newlines. Sourcing keeps the pane's own aliases and PATH.
-  await tmux(["send-keys", "-t", paneId, `. ${shellEscape(scriptFile)}`, "Enter"], cwd);
+  // A shell that is not a POSIX shell cannot source it, and runs it with sh.
+  const script = shellEscape(scriptFile);
+  await tmux(["send-keys", "-t", paneId, `. ${script} || /bin/sh ${script}`, "Enter"], cwd);
 
   // Poll until the exit code file appears (command finished)
   const startTime = Date.now();

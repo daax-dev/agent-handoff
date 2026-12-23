@@ -83,7 +83,8 @@ export class WorkingTreeSnapshot {
             GIT_ALTERNATE_OBJECT_DIRECTORIES: JSON.stringify(objects) + (inherited ? `:${inherited}` : ""),
           },
           // No user hooks or daemons, and no shared index file in the repository.
-          ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "core.splitIndex=false", "-c", "core.safecrlf=false"],
+          // Without sparse checkout, `add` also records files outside the sparse paths.
+          ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "core.splitIndex=false", "-c", "core.safecrlf=false", "-c", "core.sparseCheckout=false"],
         ),
       );
       await mkdir(privateObjects);

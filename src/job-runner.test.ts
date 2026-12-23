@@ -411,4 +411,20 @@ describe("runCliJob with stub agents", () => {
     expect(getJob(job.id)!.filesChanged).toEqual([]);
     expect(getJob(job.id)!.diffSummary).toBe("");
   });
+
+  test("filesChanged includes files outside a sparse checkout, but not the files it leaves out", async () => {
+    const repo = makeRepo({ "top.txt": "a\n" });
+    mkdirSync(join(repo, "in"));
+    mkdirSync(join(repo, "out"));
+    writeFileSync(join(repo, "in", "a.txt"), "a\n");
+    writeFileSync(join(repo, "out", "a.txt"), "a\n");
+    git(repo, "add", "-A");
+    git(repo, "commit", "-qm", "dirs");
+    git(repo, "sparse-checkout", "set", "in");
+    expect(existsSync(join(repo, "out", "a.txt"))).toBe(false);
+    stub("claude", "mkdir -p out; echo n > out/new.txt; echo n > in/new.txt");
+    const job = createJob({ transport: "cli", agent: "claude", prompt: "x", workingDirectory: repo });
+    await runCliJob(job);
+    expect([...getJob(job.id)!.filesChanged!].sort()).toEqual(["in/new.txt", "out/new.txt"]);
+  });
 });

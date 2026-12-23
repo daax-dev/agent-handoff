@@ -105,6 +105,34 @@ describe("tmux-spawner", () => {
     expect(adapter.parseOutput(result.stdout)).toEqual({ text });
   }, 20_000);
 
+  test("starts the output on its own line when the shell prompt appears late", async () => {
+    // A shell that shows its prompt only after the command has been typed
+    const shell = join(dir, "late-shell");
+    writeFileSync(shell, "#!/bin/sh\nread -r line\nprintf 'prompt> '\neval \"$line\"\nsleep 5\n");
+    chmodSync(shell, 0o755);
+    privateTmux("set-option", "-g", "default-shell", shell);
+    try {
+      const result = await spawnInTmux(stubAdapter(new ClaudeAdapter(), "late", "echo first"), "x", options());
+      expect(result.stdout.split("\n")).toContain("first");
+    } finally {
+      privateTmux("set-option", "-g", "default-shell", "/bin/sh");
+    }
+  }, 20_000);
+
+  // CI installs tcsh; macOS includes it.
+  const tcsh = ["/bin/tcsh", "/usr/bin/tcsh"].find((path) => existsSync(path));
+  (tcsh ? test : test.skip)("runs in a pane whose shell is not a POSIX shell", async () => {
+    privateTmux("set-option", "-g", "default-shell", tcsh!);
+    try {
+      const runs = join(dir, "tcsh-runs");
+      const result = await spawnInTmux(stubAdapter(new ClaudeAdapter(), "tcsh", `echo run >> '${runs}'; exit 3`), "x", options());
+      expect(result.exitCode).toBe(3);
+      expect(readFileSync(runs, "utf-8")).toBe("run\n");
+    } finally {
+      privateTmux("set-option", "-g", "default-shell", "/bin/sh");
+    }
+  }, 20_000);
+
   test("names the socket from TMUX on every call", async () => {
     const bin = join(dir, "bin");
     const log = join(dir, "tmux-calls");
