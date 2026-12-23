@@ -79,7 +79,7 @@ npm install --prefix "$SCRATCH/app" --silent --no-audit --no-fund "$SCRATCH"/*.t
 ok "installed into an empty directory"
 
 # ── Isolated environment ─────────────────────────────────────
-for agent in claude codex gemini copilot opencode; do
+for agent in claude codex gemini copilot opencode cursor gh; do
   printf '#!/bin/sh\necho "stub agent output"\n' > "$SCRATCH/bin/$agent"
   chmod +x "$SCRATCH/bin/$agent"
 done
