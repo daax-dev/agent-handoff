@@ -15,6 +15,15 @@ export type JobStatus =
   | "secret-blocked"
   | "verification-required";
 
+/** What an adapter reads from the output of an agent. */
+export interface ParsedOutput {
+  /** The reply, or the raw output when it is not in the expected format. */
+  text: string;
+  structured?: unknown;
+  /** Set when the output itself reports a failure, whatever the exit code. */
+  error?: string;
+}
+
 /** "unverified": criteria were given, but no receiver evaluated them. */
 export type HandshakeStatus = "pending" | "accepted" | "unverified" | "rejected";
 

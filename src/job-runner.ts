@@ -9,7 +9,7 @@ import { logHandoffEvent } from "./utils/logger.js";
 import { removeFromQueue } from "./pool/job-queue.js";
 import { inspectOutput, redactSecretsFrom, toStoredFinding } from "./lib/inspect-output.js";
 import { pushPromptTokens } from "./watchtower-client.js";
-import type { Job, JobStatus, AgentName, A2AArtifactResult } from "./types.js";
+import type { Job, JobStatus, AgentName, A2AArtifactResult, ParsedOutput } from "./types.js";
 
 // Track running CLI processes for cancellation
 const runningProcesses = new Map<string, ChildProcess>();
@@ -17,8 +17,8 @@ const runningProcesses = new Map<string, ChildProcess>();
 export interface FinalizeCliJobInput {
   /** Process exit code (0 = success). */
   exitCode: number;
-  /** Parsed adapter output: raw text plus optional structured payload. */
-  parsed: { text: string; structured?: unknown };
+  /** Parsed adapter output. */
+  parsed: ParsedOutput;
   /** Raw stderr, also scanned for leaked secrets (a clean stdout must not hide a secret on stderr). */
   stderr?: string;
   /** Spawn mode; in "tmux" the captured pane echoes the prompt, which must not be inspected as output. */
@@ -39,15 +39,19 @@ function stripPrompt(text: string, prompt: string): string {
  * Finalize a CLI job after the agent exits, applying the inspectOutput gates
  * (Issue 1) before recording terminal status:
  *   - secrets found        → "secret-blocked" (redacted findings recorded)
- *   - exit 0 + self-claim  → "verification-required"
- *   - otherwise            → "completed" (exit 0) or "failed"
+ *   - success + self-claim → "verification-required"
+ *   - otherwise            → "completed" or "failed"
+ *
+ * Success means exit code 0 and no error reported in the output.
  *
  * Token usage / cost are persisted on every terminal status when present.
  * Separated from {@link runCliJob} so the gating logic is unit-testable without
  * spawning a real agent process.
  */
 export function finalizeCliJob(jobId: string, input: FinalizeCliJobInput): Job | undefined {
-  const { exitCode, parsed, stderr, spawnMode, prompt, base = {} } = input;
+  const { exitCode, parsed, stderr, spawnMode, prompt } = input;
+  const base = parsed.error === undefined ? input.base : { ...input.base, error: parsed.error };
+  const succeeded = exitCode === 0 && parsed.error === undefined;
   const completedAt = new Date().toISOString();
 
   const isTmux = spawnMode === "tmux" && !!prompt;
@@ -61,9 +65,7 @@ export function finalizeCliJob(jobId: string, input: FinalizeCliJobInput): Job |
   // output — the complete tmux pane (incl. the echoed prompt) plus stderr — so a
   // credential anywhere that ends up stored is detected and redacted, even one
   // that only appears in the stripped prompt. stderr never feeds the phrase gate.
-  const secretAux = isTmux
-    ? [parsed.text, stderr].filter(Boolean).join("\n")
-    : stderr;
+  const secretAux = [isTmux ? parsed.text : "", stderr, base?.error].filter(Boolean).join("\n");
   const inspection = inspectOutput(agentText, parsed.structured, secretAux);
 
   // Token usage is persisted regardless of which terminal status is recorded.
@@ -80,15 +82,16 @@ export function finalizeCliJob(jobId: string, input: FinalizeCliJobInput): Job |
     return updateJob(jobId, {
       ...base,
       ...tokenFields,
-      stdout: redactSecretsFrom(base.stdout, inspection.findings),
-      stderr: redactSecretsFrom(base.stderr, inspection.findings),
+      stdout: redactSecretsFrom(base?.stdout, inspection.findings),
+      stderr: redactSecretsFrom(base?.stderr, inspection.findings),
+      error: redactSecretsFrom(base?.error, inspection.findings),
       status: "secret-blocked",
       findings: inspection.findings.map(toStoredFinding),
       completedAt,
     });
   }
 
-  if (exitCode === 0 && inspection.claimsCompletion) {
+  if (succeeded && inspection.claimsCompletion) {
     return updateJob(jobId, {
       ...base,
       ...tokenFields,
@@ -100,7 +103,7 @@ export function finalizeCliJob(jobId: string, input: FinalizeCliJobInput): Job |
   return updateJob(jobId, {
     ...base,
     ...tokenFields,
-    status: exitCode === 0 ? "completed" : "failed",
+    status: succeeded ? "completed" : "failed",
     completedAt,
   });
 }

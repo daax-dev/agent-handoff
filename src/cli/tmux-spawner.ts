@@ -115,8 +115,8 @@ async function runInPane(
   const exitCodeStr = readFileSync(exitCodeFile, "utf-8").trim();
   const exitCode = /^\d+$/.test(exitCodeStr) ? parseInt(exitCodeStr, 10) : 1;
 
-  // Capture pane output
-  const captureResult = await tmux(["capture-pane", "-t", paneId, "-p", "-S", "-"], cwd);
+  // Capture pane output; -J joins lines that were wrapped at the width of the pane
+  const captureResult = await tmux(["capture-pane", "-t", paneId, "-p", "-J", "-S", "-"], cwd);
   const stdout = captureResult.stdout;
 
   return {

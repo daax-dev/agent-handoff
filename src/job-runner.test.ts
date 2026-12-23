@@ -300,6 +300,36 @@ describe("runCliJob with stub agents", () => {
     });
   }
 
+  const openCodeEvent = (type: string, data: object) => JSON.stringify({ type, timestamp: 1, sessionID: "ses_1", ...data });
+
+  test("an opencode job stores the reply text, not the events", async () => {
+    writeFileSync(join(dir, "events"), [
+      openCodeEvent("step_start", { part: { messageID: "msg_1", type: "step-start" } }),
+      openCodeEvent("text", { part: { messageID: "msg_1", type: "text", text: "All fixed." } }),
+    ].join("\n") + "\n");
+    stub("opencode", `cat '${join(dir, "events")}'`);
+    const job = createJob({ transport: "cli", agent: "opencode", prompt: "x", workingDirectory: dir });
+    await runCliJob(job);
+    expect(getJob(job.id)!.status).toBe("completed");
+    expect(getJob(job.id)!.stdout).toBe("All fixed.");
+  });
+
+  test("an opencode error event fails the job even with exit code 0", async () => {
+    writeFileSync(join(dir, "events"), openCodeEvent("error", { error: { type: "unknown", message: "no such model" } }) + "\n");
+    stub("opencode", `cat '${join(dir, "events")}'`);
+    const job = createJob({ transport: "cli", agent: "opencode", prompt: "x", workingDirectory: dir });
+    await runCliJob(job);
+    expect(getJob(job.id)!.status).toBe("failed");
+    expect(getJob(job.id)!.error).toBe("no such model");
+  });
+
+  test("a secret in a reported error is blocked and redacted", () => {
+    const job = createJob({ transport: "cli", agent: "opencode", prompt: "x" });
+    finalizeCliJob(job.id, { exitCode: 1, parsed: { text: "", error: "bad key AKIAIOSFODNN7EXAMPLE" } });
+    expect(getJob(job.id)!.status).toBe("secret-blocked");
+    expect(getJob(job.id)!.error).not.toContain("AKIAIOSFODNN7EXAMPLE");
+  });
+
   test("an agent that reads stdin to EOF completes", async () => {
     stub("claude", "cat >/dev/null; echo ok");
     const job = createJob({ transport: "cli", agent: "claude", prompt: "x", workingDirectory: dir, timeoutMs: 3000 });

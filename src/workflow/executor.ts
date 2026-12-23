@@ -34,17 +34,18 @@ export function createCliExecutor(opts: CliExecutorOptions = {}): AgentExecutor 
     // Tokens are spent whether the agent exits 0 or not — account both.
     const tokensUsed = estimateTokens(spec.prompt) + estimateTokens(result.stdout);
 
-    if (result.exitCode !== 0) {
-      const stderr = result.stderr.trim();
+    const parsed = adapter.parseOutput(result.stdout);
+
+    if (result.exitCode !== 0 || parsed.error !== undefined) {
+      const detail = [parsed.error, result.stderr.trim()].filter(Boolean).join("\n");
       throw new AgentFailedError(
-        `Agent "${spec.agent}" exited with code ${result.exitCode}${stderr ? `: ${stderr}` : ""}`,
+        `Agent "${spec.agent}" exited with code ${result.exitCode}${detail ? `: ${detail}` : ""}`,
         1,
         undefined,
         tokensUsed,
       );
     }
 
-    const parsed = adapter.parseOutput(result.stdout);
     return {
       text: parsed.text,
       structured: parsed.structured,

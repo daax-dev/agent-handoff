@@ -5,6 +5,7 @@ import { join } from "path";
 import { describe, test, expect, beforeAll, afterAll } from "./test-compat.js";
 import { ClaudeAdapter } from "../src/cli/claude.js";
 import { CodexAdapter } from "../src/cli/codex.js";
+import { OpenCodeAdapter } from "../src/cli/opencode.js";
 import type { BaseAdapter } from "../src/cli/base-adapter.js";
 import { isTmuxAvailable, spawnInTmux } from "../src/cli/tmux-spawner.js";
 
@@ -94,6 +95,14 @@ describe("tmux-spawner", () => {
     expect(result.exitCode).toBe(0);
     expect(existsSync(out) && readFileSync(out, "utf-8")).toBe(prompt);
     expect(readdirSync(dir).filter((entry) => entry.startsWith("daax-"))).toEqual([]);
+  }, 20_000);
+
+  test("captures an opencode event wider than the pane as one line", async () => {
+    const text = "word ".repeat(200).trim();
+    writeFileSync(join(dir, "events"), JSON.stringify({ type: "text", sessionID: "s", part: { messageID: "m", text } }) + "\n");
+    const adapter = stubAdapter(new OpenCodeAdapter(), "events-stub", `cat '${join(dir, "events")}'`);
+    const result = await spawnInTmux(adapter, "x", options());
+    expect(adapter.parseOutput(result.stdout)).toEqual({ text });
   }, 20_000);
 
   test("names the socket from TMUX on every call", async () => {

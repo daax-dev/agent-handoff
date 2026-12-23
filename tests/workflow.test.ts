@@ -629,6 +629,14 @@ describe("createCliExecutor — executor→adapter seam", () => {
     // The runner relies on this to charge failed attempts against the budget.
     expect((err as AgentFailedError).tokensUsed).toBe(estimateTokens("x") + estimateTokens(stdout));
   });
+
+  test("throws AgentFailedError when the output reports an error despite exit code 0", async () => {
+    const adapter = fakeAdapter({ stdout: "events" });
+    adapter.parseOutput = () => ({ text: "", error: "provider failed" });
+    const err = await createCliExecutor({ getAdapter: () => adapter })({ agent: "opencode", prompt: "x" }).catch((e) => e);
+    expect(err).toBeInstanceOf(AgentFailedError);
+    expect(err.message).toContain("provider failed");
+  });
 });
 
 // --- end-to-end: load file + real executor + adapter seam ------------------

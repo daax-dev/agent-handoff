@@ -127,6 +127,57 @@ describe("CLI Adapters", () => {
         "run", "--format", "json", "--", "--auto fix it",
       ]);
     });
+
+    // Events as printed by `opencode run --format json` in OpenCode v2.2.3
+    // (packages/cli/src/run/noninteractive.ts).
+    const event = (type: string, data: Record<string, unknown>) =>
+      JSON.stringify({ type, timestamp: 1767225600000, sessionID: "ses_1", ...data });
+    const part = (type: string, messageID: string, data: Record<string, unknown> = {}) => ({
+      part: { id: `prt_${messageID}_${type}`, sessionID: "ses_1", messageID, type, ...data },
+    });
+    const time = { start: 1767225600000, end: 1767225600001 };
+    const tokens = { input: 3, output: 5, reasoning: 0, cache: { read: 0, write: 0 } };
+    const stream = [
+      event("step_start", part("step-start", "msg_1")),
+      event("text", part("text", "msg_1", { text: "Let me look at the file.", time })),
+      event("tool_use", part("tool", "msg_1", {
+        id: "call_1", tool: "read",
+        state: { status: "completed", input: { path: "a.ts" }, output: "{\"type\":\"error\"}", title: "read", metadata: {}, time },
+      })),
+      event("step_finish", part("step-finish", "msg_1", { reason: "tool-calls", cost: 0.1, tokens })),
+      event("step_start", part("step-start", "msg_2")),
+      event("text", part("text", "msg_2", { text: "The bug is fixed:\n\n- \"a.ts\" now closes the file.", time })),
+      event("text", part("text", "msg_2", { text: "Tests pass.", time })),
+      event("step_finish", part("step-finish", "msg_2", { reason: "stop", cost: 0.1, tokens })),
+    ];
+    const reply = "The bug is fixed:\n\n- \"a.ts\" now closes the file.\nTests pass.";
+
+    test("parseOutput returns the final reply of an event stream", () => {
+      expect(adapter.parseOutput(stream.join("\n") + "\n")).toEqual({ text: reply });
+    });
+
+    test("parseOutput ignores a last line cut off after the reply", () => {
+      expect(adapter.parseOutput(stream.join("\n").slice(0, -20))).toEqual({ text: reply });
+    });
+
+    test("parseOutput reports a reply that was cut off", () => {
+      const parsed = adapter.parseOutput(stream.slice(0, 6).join("\n").slice(0, -20));
+      expect(parsed.error).toContain("incomplete");
+    });
+
+    test("parseOutput reports an error event", () => {
+      const parsed = adapter.parseOutput([
+        ...stream.slice(0, 2),
+        event("error", { error: { type: "provider.transport", message: "Provider request failed" } }),
+      ].join("\n") + "\n");
+      expect(parsed).toEqual({ text: "Let me look at the file.", error: "Provider request failed" });
+    });
+
+    test("parseOutput returns output that is not an event stream unchanged", () => {
+      for (const output of ["plain text\noutput\n", "", "{\"result\": 1}", "null\n[1]"]) {
+        expect(adapter.parseOutput(output)).toEqual({ text: output });
+      }
+    });
   });
 
   describe("Registry", () => {
