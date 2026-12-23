@@ -22,10 +22,11 @@ import { handleLogDecision } from "./mcp-tools/log-decision.js";
 import { handleClaimTask, handleCompleteTask } from "./mcp-tools/claim-task.js";
 import { registerSession, heartbeat, disconnectSession } from "./domain/agent-session.js";
 import { getDb } from "./db.js";
+import { PACKAGE_VERSION } from "./package-info.js";
 
 const server = new McpServer({
   name: "agent-handoff",
-  version: "0.1.0",
+  version: PACKAGE_VERSION,
 });
 
 // Tool: handoff_task

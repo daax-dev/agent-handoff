@@ -12,7 +12,7 @@ export async function handleGetHandoffContext(
   repoRoot?: string
 ) {
   try {
-    const registry = new AgentRoleRegistry(repoRoot ?? process.cwd());
+    const registry = new AgentRoleRegistry();
     const builder = new HandoffContextBuilder(db, repoRoot, registry);
     const payload = await builder.build(args.changeSetId, args.role);
     return mcpText({ context: payload, tokenEstimate: payload.tokenEstimate });

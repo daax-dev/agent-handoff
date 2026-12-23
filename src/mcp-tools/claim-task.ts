@@ -46,7 +46,7 @@ export async function handleClaimTask(args: ClaimTaskInput, db: Database) {
     // Build handoff context
     let context: unknown = null;
     try {
-      const registry = new AgentRoleRegistry(args.repoRoot ?? process.cwd());
+      const registry = new AgentRoleRegistry();
       const builder = new HandoffContextBuilder(db, args.repoRoot ?? process.cwd(), registry);
       context = await builder.build(changeSetId, role);
     } catch (e) {

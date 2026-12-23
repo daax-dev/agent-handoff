@@ -54,7 +54,7 @@ export class AgentOrchestrator {
     }
 
     // Build handoff context
-    const registry = getRegistry(this.repoRoot);
+    const registry = getRegistry();
     const builder = new HandoffContextBuilder(this.db, this.repoRoot, registry);
     let handoffContent: string;
     try {
