@@ -56,6 +56,7 @@
     "test:bun": "bun run test",
     "test:integration": "bun test ./src/__tests__",
     "test:pack": "bash scripts/smoke-pack.sh",
+    "test:pack:cleanup": "bun test ./scripts/smoke-pack.test.ts",
     "test:api": "bun test src/__tests__/api.test.ts",
     "verify-provenance": "bun run scripts/verify-provenance.ts",
     "prepublishOnly": "bun run build"

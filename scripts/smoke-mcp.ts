@@ -2,6 +2,10 @@
 const [command, version, changeSetId] = process.argv.slice(2);
 
 const proc = Bun.spawn([command], { stdin: "pipe", stdout: "pipe", stderr: "inherit" });
+process.on("SIGTERM", () => {
+  proc.kill();
+  process.exit(143);
+});
 const deadline = setTimeout(() => {
   console.error("✗ MCP server did not finish in 60s");
   proc.kill();

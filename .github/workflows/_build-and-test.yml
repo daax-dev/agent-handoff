@@ -34,3 +34,6 @@ jobs:
 
       - name: Smoke test the packed tarball
         run: bash scripts/smoke-pack.sh
+
+      - name: Check that the smoke test cleans up after itself
+        run: bun run test:pack:cleanup
