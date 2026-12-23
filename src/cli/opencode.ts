@@ -6,8 +6,11 @@ export class OpenCodeAdapter extends BaseAdapter {
   readonly command = "opencode";
 
   buildArgs(prompt: string, options?: SpawnOptions): string[] {
-    const args = ["-p", prompt, "-f", "json"];
+    const args = ["run", "--format", "json"];
     if (options?.model) args.push("--model", options.model);
+    // The prompt is positional: "--" keeps one that starts with a dash from being read as a flag.
+    if (prompt.startsWith("-")) args.push("--");
+    args.push(prompt);
     return args;
   }
 

@@ -2,8 +2,9 @@ import { spawn, type ChildProcess } from "child_process";
 import { getAdapter } from "./cli/registry.js";
 import { spawnInTmux, isTmuxAvailable } from "./cli/tmux-spawner.js";
 import { sendMessage, pollUntilDone, cancelTask as a2aCancelTask } from "./a2a/client.js";
-import { getJob, updateJob } from "./job-store.js";
-import { getHeadCommit, getFilesChanged, getDiffSummary } from "./utils/git.js";
+import { getJob, isTerminal, updateJob } from "./job-store.js";
+import { renderAgentPrompt } from "./handoff-prompt.js";
+import { getHeadCommit, WorkingTreeSnapshot, type WorkingTreeChanges } from "./utils/git.js";
 import { logHandoffEvent } from "./utils/logger.js";
 import { removeFromQueue } from "./pool/job-queue.js";
 import { inspectOutput, redactSecretsFrom, toStoredFinding } from "./lib/inspect-output.js";
@@ -177,8 +178,14 @@ export async function runCliJob(job: Job): Promise<void> {
   const adapter = getAdapter(job.agent!);
   const cwd = job.workingDirectory ?? process.cwd();
 
-  // Git snapshot before
+  // Git state before
   const headBefore = await getHeadCommit(cwd);
+  const treeBefore = await WorkingTreeSnapshot.take(cwd);
+  if (isTerminal(job.status)) {
+    // Cancelled before it started
+    await treeBefore?.dispose();
+    return;
+  }
   updateJob(job.id, { status: "running", startedAt: new Date().toISOString(), gitHeadBefore: headBefore ?? undefined });
 
   logHandoffEvent({
@@ -203,14 +210,17 @@ export async function runCliJob(job: Job): Promise<void> {
       }
     }
 
+    if (isTerminal(job.status)) return; // cancelled before the agent was spawned
+
     // Spawn with timeout
-    const args = adapter.buildArgs(job.prompt, { workingDirectory: cwd, model: job.model });
+    const prompt = renderAgentPrompt(job);
+    const args = adapter.buildArgs(prompt, { workingDirectory: cwd, model: job.model });
 
     let result: { stdout: string; stderr: string; exitCode: number; pid: number };
 
     if (job.spawnMode === "tmux") {
       // Tmux spawn path
-      const tmuxResult = await spawnInTmux(adapter, job.prompt, {
+      const tmuxResult = await spawnInTmux(adapter, prompt, {
         workingDirectory: cwd,
         model: job.model,
         timeoutMs: job.timeoutMs,
@@ -233,11 +243,11 @@ export async function runCliJob(job: Job): Promise<void> {
         proc.stdout?.on("data", (data: Buffer) => { stdout += data.toString(); });
         proc.stderr?.on("data", (data: Buffer) => { stderr += data.toString(); });
 
-        // For codex, send prompt via stdin
-        if (job.agent === "codex") {
-          proc.stdin?.write(job.prompt);
-          proc.stdin?.end();
-        }
+        // Codex takes the prompt on stdin. Every agent needs stdin closed, or one
+        // that reads it to the end waits until the timeout.
+        proc.stdin?.on("error", () => {}); // the agent may exit without reading
+        if (job.agent === "codex") proc.stdin?.write(prompt);
+        proc.stdin?.end();
 
         const timer = setTimeout(() => {
           proc.kill("SIGTERM");
@@ -258,13 +268,11 @@ export async function runCliJob(job: Job): Promise<void> {
       });
     }
 
-    // Post-completion: git diff
-    let filesChanged: string[] = [];
-    let diffSummary = "";
-    if (headBefore) {
-      filesChanged = await getFilesChanged(headBefore, cwd);
-      diffSummary = await getDiffSummary(headBefore, cwd);
-    }
+    // Post-completion: what the agent changed. Left undefined when it cannot be
+    // determined, so that "unknown" is not reported as "nothing".
+    let changes: Partial<WorkingTreeChanges> = headBefore ? {} : { filesChanged: [], diffSummary: "" };
+    if (treeBefore) changes = await treeBefore.changes().catch(() => ({}));
+    const { filesChanged, diffSummary } = changes;
 
     const durationMs = Date.now() - startTime;
 
@@ -278,7 +286,7 @@ export async function runCliJob(job: Job): Promise<void> {
       parsed,
       stderr: result.stderr,
       spawnMode: job.spawnMode,
-      prompt: job.prompt,
+      prompt,
       base: {
         pid: result.pid,
         exitCode: result.exitCode,
@@ -303,6 +311,8 @@ export async function runCliJob(job: Job): Promise<void> {
       });
     }
 
+    if (status === "cancelled") return; // already logged by cancel_task
+
     logHandoffEvent({
       timestamp: new Date().toISOString(),
       event: status === "completed" ? "task_completed" : "task_failed",
@@ -325,6 +335,7 @@ export async function runCliJob(job: Job): Promise<void> {
       completedAt: new Date().toISOString(),
       error: err instanceof Error ? err.message : String(err),
     });
+    if (job.status === "cancelled") return; // already logged by cancel_task
 
     logHandoffEvent({
       timestamp: new Date().toISOString(),
@@ -336,6 +347,8 @@ export async function runCliJob(job: Job): Promise<void> {
       durationMs,
       error: err instanceof Error ? err.message : String(err),
     });
+  } finally {
+    await treeBefore?.dispose();
   }
 }
 
@@ -390,6 +403,7 @@ export async function runA2AJob(job: Job): Promise<void> {
       base: { error: finalTask.error?.message },
     });
     const status: JobStatus = finalized?.status ?? (succeeded ? "completed" : "failed");
+    if (status === "cancelled") return; // already logged by cancel_task
 
     logHandoffEvent({
       timestamp: new Date().toISOString(),
@@ -411,6 +425,7 @@ export async function runA2AJob(job: Job): Promise<void> {
       completedAt: new Date().toISOString(),
       error: err instanceof Error ? err.message : String(err),
     });
+    if (job.status === "cancelled") return; // already logged by cancel_task
 
     logHandoffEvent({
       timestamp: new Date().toISOString(),
@@ -435,6 +450,9 @@ export async function cancelJob(jobId: string): Promise<boolean> {
     removeFromQueue(jobId);
   }
 
+  // Recorded first: the job may otherwise end as "failed" while the agent is being stopped
+  updateJob(jobId, { status: "cancelled", completedAt: new Date().toISOString() });
+
   if (job.transport === "cli") {
     const proc = runningProcesses.get(jobId);
     if (proc) {
@@ -450,6 +468,5 @@ export async function cancelJob(jobId: string): Promise<boolean> {
     }
   }
 
-  updateJob(jobId, { status: "cancelled", completedAt: new Date().toISOString() });
   return true;
 }

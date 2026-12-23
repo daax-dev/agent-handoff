@@ -1,9 +1,14 @@
-import { describe, test, expect, beforeEach } from "./test-compat.js";
+import { describe, test, expect, beforeEach, afterEach } from "./test-compat.js";
 import { handleCheckStatus } from "../src/tools/check-status.js";
 import { handleGetResult } from "../src/tools/get-result.js";
 import { handleListAgents } from "../src/tools/list-agents.js";
 import { handleCancelTask } from "../src/tools/cancel-task.js";
-import { createJob, updateJob, clearJobs } from "../src/job-store.js";
+import { handleHandoffTask } from "../src/tools/handoff-task.js";
+import { handlePullTask } from "../src/tools/pull-task.js";
+import { handleRegisterWorker } from "../src/tools/register-worker.js";
+import { handleSubmitResult } from "../src/tools/submit-result.js";
+import { createHandoffContext, serializeContext } from "../src/handoff-context.js";
+import { createJob, getJob, updateJob, clearJobs } from "../src/job-store.js";
 import { clearQueue } from "../src/pool/job-queue.js";
 import { clearWorkers } from "../src/pool/worker-registry.js";
 import { clearRegisteredAgents } from "../src/a2a/agent-card.js";
@@ -77,12 +82,23 @@ describe("Tool Handlers", () => {
   });
 
   describe("list_agents", () => {
+    // Look for tmux on a socket that does not exist, never on the server the tests run in.
+    const savedTmux = process.env.TMUX;
+    beforeEach(() => {
+      process.env.TMUX = "/nonexistent/tmux,0,0";
+    });
+    afterEach(() => {
+      if (savedTmux === undefined) delete process.env.TMUX;
+      else process.env.TMUX = savedTmux;
+    });
+
     test("returns cli and a2a arrays", async () => {
       const result = await handleListAgents();
       const data = JSON.parse(result.content[0].text);
       expect(Array.isArray(data.cli)).toBe(true);
       expect(Array.isArray(data.a2a)).toBe(true);
       expect(data.cli.length).toBe(5);
+      expect(data.tmuxAvailable).toBe(false);
       // Each CLI agent has name, available, command
       for (const agent of data.cli) {
         expect(agent).toHaveProperty("name");
@@ -112,6 +128,85 @@ describe("Tool Handlers", () => {
       const data = JSON.parse(result.content[0].text);
       expect(data.success).toBe(true);
       expect(data.status).toBe("cancelled");
+    });
+  });
+
+  describe("handoff_task context and Definition of Done", () => {
+    const savedCapabilities = process.env.RECEIVER_CAPABILITIES;
+    const context = createHandoffContext({
+      decisions: [{ description: "Use HMAC for signing", decidedAt: "2026-01-01T00:00:00Z" }],
+    });
+    const dodCriteria = [
+      { id: "tests_pass", description: "Every test passes" },
+      { id: "docs", description: "Docs are updated", required: false },
+    ];
+    // A pool job never spawns an agent; agentUrl avoids needing a CLI on PATH.
+    const poolTask = { pool: true, agentUrl: "https://agent.example/a2a" };
+
+    beforeEach(() => {
+      delete process.env.RECEIVER_CAPABILITIES;
+    });
+    afterEach(() => {
+      if (savedCapabilities === undefined) delete process.env.RECEIVER_CAPABILITIES;
+      else process.env.RECEIVER_CAPABILITIES = savedCapabilities;
+    });
+
+    async function pull() {
+      const worker = JSON.parse((await handleRegisterWorker({ name: "w" })).content[0].text);
+      const pulled = JSON.parse((await handlePullTask({ workerId: worker.workerId })).content[0].text);
+      return { workerId: worker.workerId as string, pulled };
+    }
+
+    test("pull_task returns the decoded context and DoD criteria", async () => {
+      await handleHandoffTask({
+        ...poolTask, prompt: "continue", contextPayload: serializeContext(context), dodCriteria,
+      });
+      const { pulled } = await pull();
+      expect(pulled.context.decisions[0].description).toBe("Use HMAC for signing");
+      expect(pulled.dodCriteria).toEqual([
+        { id: "tests_pass", description: "Every test passes", required: true },
+        { id: "docs", description: "Docs are updated", required: false },
+      ]);
+      expect(pulled.prompt.startsWith("continue")).toBe(true);
+      expect(pulled.prompt).toContain("Use HMAC for signing");
+      expect(pulled.prompt).toContain("Every test passes");
+    });
+
+    test("pull_task leaves the prompt unchanged without the optional fields", async () => {
+      const prompt = "  fix 'it' \n\t$HOME \\n\n";
+      await handleHandoffTask({ ...poolTask, prompt });
+      const { pulled } = await pull();
+      expect(pulled.prompt).toBe(prompt);
+      expect(pulled).not.toHaveProperty("context");
+      expect(pulled).not.toHaveProperty("dodCriteria");
+    });
+
+    test("DoD that no receiver evaluated is reported as unverified, not accepted", async () => {
+      const result = JSON.parse(
+        (await handleHandoffTask({ ...poolTask, prompt: "x", dodCriteria })).content[0].text,
+      );
+      expect(getJob(result.jobId)!.handshakeStatus).toBe("unverified");
+      expect(result.handshakeStatus).toBe("unverified");
+      const status = JSON.parse((await handleCheckStatus({ jobId: result.jobId })).content[0].text);
+      expect(status.handshakeStatus).toBe("unverified");
+    });
+
+    test("DoD evaluated against RECEIVER_CAPABILITIES is still accepted", async () => {
+      process.env.RECEIVER_CAPABILITIES = "tests_pass";
+      const result = JSON.parse(
+        (await handleHandoffTask({ ...poolTask, prompt: "x", dodCriteria })).content[0].text,
+      );
+      expect(getJob(result.jobId)!.handshakeStatus).toBe("accepted");
+    });
+
+    test("a worker's late result does not overwrite a cancelled pool job", async () => {
+      const { jobId } = JSON.parse(
+        (await handleHandoffTask({ ...poolTask, prompt: "x" })).content[0].text,
+      );
+      const { workerId } = await pull();
+      await handleCancelTask({ jobId });
+      await handleSubmitResult({ workerId, jobId, status: "completed", output: "late" });
+      expect(getJob(jobId)!.status).toBe("cancelled");
     });
   });
 });

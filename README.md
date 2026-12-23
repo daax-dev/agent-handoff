@@ -393,7 +393,7 @@ Payloads are deflate-compressed and base64-encoded. Limits: 50 KB compressed, 50
 
 ### Definition of Done handshake
 
-Require the receiving agent to commit to criteria before the task starts. If a required criterion can't be met, the handoff fails immediately.
+CLI and pool agents are shown the criteria with the prompt. When `RECEIVER_CAPABILITIES` is set they are also checked before the task starts: if a required criterion can't be met, the handoff fails immediately. When it is unset nothing checks them, and `handshakeStatus` is `unverified` rather than `accepted`.
 
 ```
 handoff_task({
@@ -429,7 +429,7 @@ handoff_task({
 
 | Variable | Default | Purpose |
 |----------|---------|---------|
-| `RECEIVER_CAPABILITIES` | _(unset)_ | Comma-separated capability IDs for local DoD evaluation. When unset, `dodCriteria` handshakes are accepted locally. |
+| `RECEIVER_CAPABILITIES` | _(unset)_ | Comma-separated capability IDs for local DoD evaluation. When unset, the task is dispatched with `handshakeStatus: "unverified"`. |
 | `HAWKEYE_URL` | _(unset)_ | HTTP endpoint to POST a warning when a handshake times out. Best-effort. |
 | `HANDOFF_LOG_PROMPTS` | `false` | Set `"true"` to include prompt text (≤500 chars) in logs. Redacted by default. |
 | `HANDOFF_LOG_DIR` | `.logs/handoffs` | Directory for JSONL event logs. |

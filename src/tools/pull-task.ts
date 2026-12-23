@@ -2,6 +2,7 @@ import { dequeueByPredicate } from "../pool/job-queue.js";
 import { getWorker, assignJob } from "../pool/worker-registry.js";
 import { getJob, updateJob } from "../job-store.js";
 import { workerMatchesRequiredCapabilities } from "../pool/capabilities.js";
+import { getHandoffDetails, renderAgentPrompt } from "../handoff-prompt.js";
 import { logHandoffEvent } from "../utils/logger.js";
 import type { PullTaskInput } from "../types.js";
 
@@ -60,7 +61,8 @@ export async function handlePullTask(args: PullTaskInput) {
       text: JSON.stringify({
         available: true,
         jobId: job.id,
-        prompt: job.prompt,
+        prompt: renderAgentPrompt(job),
+        ...getHandoffDetails(job),
         workingDirectory: job.workingDirectory,
         model: job.model,
         requiredCapabilities: job.requiredCapabilities ?? [],

@@ -1,3 +1,4 @@
+import type { DodCriterion } from "./a2a/handshake.js";
 import type { Job, JobSnapshot, JobStatus, TransportMode, AgentName } from "./types.js";
 
 const jobs = new Map<string, Job>();
@@ -24,6 +25,8 @@ export function createJob(params: {
   authHeaders?: Record<string, string>;
   /** Serialized HandoffContext (base64) for multi-session task continuation (#18) */
   contextPayload?: string;
+  /** Definition of Done shown to the receiving agent (#19) */
+  dodCriteria?: DodCriterion[];
   /** SPIFFE ID of the sending agent; stored for future SVID-based verification */
   senderSpiffeId?: string;
 }): Job {
@@ -42,6 +45,7 @@ export function createJob(params: {
     createdAt: new Date().toISOString(),
     authHeaders: params.authHeaders,
     contextPayload: params.contextPayload,
+    dodCriteria: params.dodCriteria,
     senderSpiffeId: params.senderSpiffeId,
   };
   jobs.set(job.id, job);
@@ -52,9 +56,24 @@ export function getJob(jobId: string): Job | undefined {
   return jobs.get(jobId);
 }
 
+/** Whether a job has ended; its outcome no longer changes. */
+export function isTerminal(status: JobStatus): boolean {
+  return status !== "queued" && status !== "running";
+}
+
+/**
+ * Apply updates to a job. The outcome of a job that has ended is final: a late
+ * status, completion time or error is dropped, while other fields (such as the
+ * output of a cancelled process) are still recorded.
+ */
 export function updateJob(jobId: string, updates: Partial<Job>): Job | undefined {
   const job = jobs.get(jobId);
   if (!job) return undefined;
+  if (isTerminal(job.status)) {
+    const { status: _status, completedAt: _completedAt, error: _error, ...rest } = updates;
+    Object.assign(job, rest);
+    return job;
+  }
   Object.assign(job, updates);
   return job;
 }

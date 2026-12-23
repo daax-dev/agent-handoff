@@ -19,6 +19,10 @@ export abstract class BaseAdapter {
         env: { ...process.env },
       });
 
+      // The prompt is in the arguments: an agent that reads stdin must see its end.
+      proc.stdin?.on("error", () => {}); // the agent may exit without reading
+      proc.stdin?.end();
+
       let stdout = "";
       let stderr = "";
 

@@ -55,6 +55,12 @@ export async function handleHandoffTask(args: HandoffTaskInput) {
     }
   }
 
+  const dodCriteria = args.dodCriteria?.map((c) => ({
+    id: c.id,
+    description: c.description,
+    required: c.required ?? true,
+  }));
+
   const job = createJob({
     transport,
     agent: args.agent,
@@ -67,6 +73,7 @@ export async function handleHandoffTask(args: HandoffTaskInput) {
     timeoutMs: args.timeoutMs,
     authHeaders,
     contextPayload: args.contextPayload,
+    dodCriteria,
     senderSpiffeId: args.senderSpiffeId,
   });
 
@@ -87,16 +94,12 @@ export async function handleHandoffTask(args: HandoffTaskInput) {
   });
 
   // Issue #19: two-phase handshake when DoD criteria are provided
-  if (args.dodCriteria && args.dodCriteria.length > 0) {
+  if (dodCriteria && dodCriteria.length > 0) {
     const proposal = createProposal({
       senderJobId: job.id,
       prompt: args.prompt,
       contextPayload: args.contextPayload,
-      dodCriteria: args.dodCriteria.map((c) => ({
-        id: c.id,
-        description: c.description,
-        required: c.required ?? true,
-      })),
+      dodCriteria,
     });
 
     updateJob(job.id, { handshakeStatus: "pending" });
@@ -111,13 +114,13 @@ export async function handleHandoffTask(args: HandoffTaskInput) {
     const receiverCapabilitiesEnv = process.env.RECEIVER_CAPABILITIES;
 
     if (!receiverCapabilitiesEnv) {
-      // RECEIVER_CAPABILITIES not configured: this is an outbound proposal to a remote
-      // receiver that will evaluate the DoD criteria itself. Accept locally and proceed.
-      updateJob(job.id, { handshakeStatus: "accepted" });
+      // RECEIVER_CAPABILITIES not configured: nothing here can evaluate the criteria.
+      // Proceed, but do not claim that a receiver accepted them.
+      updateJob(job.id, { handshakeStatus: "unverified" });
 
       logHandoffEvent({
         timestamp: new Date().toISOString(),
-        event: "handshake_accepted",
+        event: "handshake_unverified",
         jobId: job.id,
         transport,
       });
@@ -212,7 +215,7 @@ export async function handleHandoffTask(args: HandoffTaskInput) {
     return {
       content: [{
         type: "text" as const,
-        text: JSON.stringify({ jobId: job.id, status: job.status, transport: "pool", mode: "pool" }, null, 2),
+        text: JSON.stringify({ jobId: job.id, status: job.status, transport: "pool", mode: "pool", handshakeStatus: job.handshakeStatus }, null, 2),
       }],
     };
   }
@@ -227,7 +230,7 @@ export async function handleHandoffTask(args: HandoffTaskInput) {
   return {
     content: [{
       type: "text" as const,
-      text: JSON.stringify({ jobId: job.id, status: job.status, transport }, null, 2),
+      text: JSON.stringify({ jobId: job.id, status: job.status, transport, handshakeStatus: job.handshakeStatus }, null, 2),
     }],
   };
 }

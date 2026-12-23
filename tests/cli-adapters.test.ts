@@ -112,8 +112,20 @@ describe("CLI Adapters", () => {
       expect(adapter.command).toBe("opencode");
     });
 
-    test("builds args with -f json", () => {
-      expect(adapter.buildArgs("test")).toEqual(["-p", "test", "-f", "json"]);
+    test("builds args for `opencode run`", () => {
+      expect(adapter.buildArgs("test")).toEqual(["run", "--format", "json", "test"]);
+    });
+
+    test("builds args with model", () => {
+      expect(adapter.buildArgs("test", { model: "anthropic/opus" })).toEqual([
+        "run", "--format", "json", "--model", "anthropic/opus", "test",
+      ]);
+    });
+
+    test("ends flag parsing before a prompt that starts with a dash", () => {
+      expect(adapter.buildArgs("--auto fix it")).toEqual([
+        "run", "--format", "json", "--", "--auto fix it",
+      ]);
     });
   });
 
