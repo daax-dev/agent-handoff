@@ -1,11 +1,11 @@
 import { describe, test, expect, afterAll } from "bun:test";
-import { existsSync } from "node:fs";
-import { resolve } from "node:path";
+import { existsSync, rmSync } from "node:fs";
 import { WorktreeManager, WorktreePathError } from "../worktree/manager.js";
 import { $ } from "bun";
+import { createGitRepo } from "./git-repo.js";
 
-// Integration tests run against the actual git repo.
-const REPO_ROOT = resolve(process.cwd());
+// Integration tests run against a real git repo of their own.
+const REPO_ROOT = createGitRepo();
 const manager = new WorktreeManager(REPO_ROOT);
 
 // Track created worktrees so we always clean up
@@ -15,6 +15,7 @@ afterAll(async () => {
   for (const taskId of created) {
     await manager.teardown(taskId, { deleteBranch: true }).catch(() => {});
   }
+  rmSync(REPO_ROOT, { recursive: true, force: true });
 });
 
 // ---------------------------------------------------------------------------
