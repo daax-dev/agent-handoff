@@ -16,8 +16,8 @@ node_modules/
 # Logs
 .logs/
 
-# Lock files
-bun.lock
+# Lock files (the root bun.lock is tracked)
+ui/bun.lock
 package-lock.json
 
 # Coverage

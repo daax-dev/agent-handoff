@@ -54,6 +54,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:bun": "bun run test",
+    "test:integration": "bun test ./src/__tests__",
     "test:pack": "bash scripts/smoke-pack.sh",
     "test:api": "bun test src/__tests__/api.test.ts",
     "verify-provenance": "bun run scripts/verify-provenance.ts",

@@ -508,11 +508,13 @@ All job state is in-memory and resets on server restart.
 ## Development
 
 ```bash
-bun run test       # run all tests (vitest)
-bun run typecheck  # tsc --noEmit
+bun run test              # unit tests in tests/ (vitest)
+bun run test:integration  # API, FSM, HITL and MCP tool tests in src/__tests__/ (bun)
+bun run test:pack         # install the packed tarball elsewhere and use it
+bun run typecheck         # tsc --noEmit
 ```
 
-Test files live in `tests/`. To add a CLI adapter:
+Use the bun version in `.bun-version`; CI and releases do. To add a CLI adapter:
 1. Create `src/cli/<name>.ts` extending `BaseAdapter` — implement `buildArgs()` and `parseOutput()`
 2. Add the agent name to `AgentName` in `src/types.ts`
 3. Register in `src/cli/registry.ts`
