@@ -1,4 +1,4 @@
-import { describe, test, expect, beforeAll, afterAll, beforeEach } from "bun:test";
+import { describe, test, expect, beforeAll, afterAll, beforeEach, afterEach } from "bun:test";
 import { resolve, join } from "node:path";
 import { mkdirSync, writeFileSync, mkdtempSync, rmSync, existsSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -934,5 +934,172 @@ describe("Bearer token auth", () => {
         process.env.API_TOKEN = previousApiToken;
       }
     }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// REST server defaults
+// ---------------------------------------------------------------------------
+
+describe("REST server defaults", () => {
+  const ENV_KEYS = ["API_TOKEN", "HOST"] as const;
+  let savedEnv: Record<string, string | undefined>;
+
+  beforeEach(() => {
+    savedEnv = Object.fromEntries(ENV_KEYS.map((k) => [k, process.env[k]]));
+    for (const k of ENV_KEYS) delete process.env[k];
+  });
+
+  afterEach(() => {
+    for (const k of ENV_KEYS) {
+      if (savedEnv[k] === undefined) delete process.env[k];
+      else process.env[k] = savedEnv[k];
+    }
+  });
+
+  function rowCount(): number {
+    return db.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM change_sets").get()!.n;
+  }
+
+  function quickCreate(headers: Record<string, string>): Promise<Response> {
+    return fetch(`${BASE}/api/change-sets/quick-create`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ title: "Server defaults" }),
+    });
+  }
+
+  const JSON_TYPE = { "Content-Type": "application/json" };
+
+  test("binds to a loopback address by default", () => {
+    expect(server.hostname).toBe("127.0.0.1");
+  });
+
+  test("a non-loopback HOST without API_TOKEN refuses to start", () => {
+    process.env.HOST = "0.0.0.0";
+    let started: ReturnType<typeof createApiServer> | undefined;
+    try {
+      expect(() => {
+        started = createApiServer({ db, sse, port: 0 });
+      }).toThrow(/HOST.*API_TOKEN/);
+    } finally {
+      started?.server.stop(true);
+    }
+  });
+
+  test("a non-loopback HOST with API_TOKEN starts and requires the token", async () => {
+    process.env.HOST = "0.0.0.0";
+    process.env.API_TOKEN = "server-defaults-token";
+    const { server: s } = createApiServer({ db, sse, port: 0 });
+    try {
+      expect(s.hostname).toBe("0.0.0.0");
+      const url = `http://127.0.0.1:${s.port}/api/change-sets`;
+      expect((await fetch(url)).status).toBe(401);
+      const ok = await fetch(url, {
+        headers: { Authorization: "Bearer server-defaults-token", Host: "handoff.example" },
+      });
+      expect(ok.status).toBe(200);
+    } finally {
+      s.stop(true);
+    }
+  });
+
+  test.each(["localhost", "127.0.0.1", "::1", "[::1]", ""])(
+    "HOST=%p starts without a token",
+    async (host) => {
+      process.env.HOST = host;
+      const { server: s } = createApiServer({ db, sse, port: 0 });
+      try {
+        expect(s.port).toBeGreaterThan(0);
+      } finally {
+        s.stop(true);
+      }
+    }
+  );
+
+  test("a write from an unlisted Origin returns 403 and creates no row", async () => {
+    const before = rowCount();
+    for (const Origin of ["https://other.example", "null", "http://localhost:5173.other.example"]) {
+      const res = await quickCreate({ ...JSON_TYPE, Origin });
+      expect(res.status).toBe(403);
+    }
+    expect(rowCount()).toBe(before);
+  });
+
+  test("a write without a JSON content type returns 415 and creates no row", async () => {
+    const before = rowCount();
+    for (const type of ["text/plain", "application/x-www-form-urlencoded", "text/plain; application/json"]) {
+      const res = await quickCreate({ "Content-Type": type });
+      expect(res.status).toBe(415);
+    }
+    expect(rowCount()).toBe(before);
+  });
+
+  test("a write whose body has no content type returns 415", async () => {
+    const before = rowCount();
+    const res = await fetch(`${BASE}/api/change-sets/quick-create`, {
+      method: "POST",
+      body: new TextEncoder().encode(JSON.stringify({ title: "Server defaults" })),
+    });
+    expect(res.status).toBe(415);
+    expect(rowCount()).toBe(before);
+  });
+
+  test("an unrecognised Host on a loopback bind returns 403", async () => {
+    for (const Host of ["other.example", `other.example:${server.port}`, "127.0.0.1.other.example"]) {
+      const res = await fetch(`${BASE}/api/change-sets`, { headers: { Host } });
+      expect(res.status).toBe(403);
+    }
+  });
+
+  test("loopback Host names are accepted", async () => {
+    for (const Host of ["localhost", `LOCALHOST:${server.port}`, `127.0.0.1:${server.port}`, `[::1]:${server.port}`]) {
+      const res = await fetch(`${BASE}/api/change-sets`, { headers: { Host } });
+      expect(res.status).toBe(200);
+    }
+  });
+
+  test("writes from UI origins succeed", async () => {
+    for (const Origin of ["http://localhost:5173", "http://127.0.0.1:5182", "http://localhost:4173"]) {
+      const res = await quickCreate({ ...JSON_TYPE, Origin });
+      expect(res.status).toBe(201);
+    }
+  });
+
+  test("writes without an Origin (CLI, scripts) succeed", async () => {
+    expect((await quickCreate(JSON_TYPE)).status).toBe(201);
+    expect((await quickCreate({ "Content-Type": "application/json; charset=utf-8" })).status).toBe(201);
+  });
+
+  test("writes without a body need no content type", async () => {
+    const res = await fetch(`${BASE}/api/agent-sessions/unknown`, {
+      method: "DELETE",
+      headers: { Origin: "http://localhost:5173" },
+    });
+    expect([403, 415]).not.toContain(res.status);
+  });
+
+  test("a content type on a write without a body is ignored", async () => {
+    const res = await fetch(`${BASE}/api/agent-sessions/unknown`, {
+      method: "DELETE",
+      headers: { "Content-Type": "text/plain" },
+    });
+    expect(res.status).not.toBe(415);
+  });
+
+  test("a chunked body without a JSON content type returns 415", async () => {
+    const before = rowCount();
+    const res = await fetch(`${BASE}/api/change-sets/quick-create`, {
+      method: "POST",
+      headers: { "Content-Type": "text/plain" },
+      body: new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode(JSON.stringify({ title: "Server defaults" })));
+          controller.close();
+        },
+      }),
+    });
+    expect(res.status).toBe(415);
+    expect(rowCount()).toBe(before);
   });
 });

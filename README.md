@@ -212,7 +212,7 @@ The CLI lets you create and track ChangeSets. A **ChangeSet** is a unit of track
 **Start the server (Terminal 1):**
 ```bash
 agent-handoff-server
-# → API server listening on http://localhost:4000
+# → API server listening on http://127.0.0.1:4000
 ```
 
 **Use the CLI (Terminal 2):**
@@ -439,6 +439,7 @@ handoff_task({
 | Variable | Default | Purpose |
 |----------|---------|---------|
 | `PORT` | `4000` | Port the REST API listens on |
+| `HOST` | `127.0.0.1` | Address the REST API binds to. Any non-loopback address (e.g. `0.0.0.0`) requires `API_TOKEN`; without it the server refuses to start. |
 | `API_TOKEN` | _(unset)_ | When set, all requests require `Authorization: Bearer <token>`. Health endpoint is always exempt. |
 | `API_TOKEN_ALLOW_UI_ORIGIN_BYPASS` | `0` | Set `"1"` to exempt Vite dev-server origins (ports 5173–5182) from token auth when on loopback. Not for production use behind a reverse proxy. |
 
