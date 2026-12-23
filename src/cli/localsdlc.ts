@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 import path from "path";
 import { Command } from "commander";
+import { PACKAGE_VERSION } from "../package-info.js";
 import { configure, ApiError } from "./api-client.js";
 import { initCmd } from "./commands/init.js";
 import { newCmd } from "./commands/new.js";
@@ -18,7 +19,7 @@ const invokedAs = path.basename(process.argv[1] ?? "agent-handoff").replace(/\.(
 const program = new Command()
   .name(invokedAs)
   .description("AI SDLC inner loop — manage ChangeSets from your terminal")
-  .version("0.1.0")
+  .version(PACKAGE_VERSION)
   .option("--url <url>", "agent-handoff server URL (overrides AGENT_HANDOFF_URL env var)")
   .option("--token <token>", "Bearer token for auth (overrides AGENT_HANDOFF_TOKEN env var)")
   .hook("preAction", (thisCommand) => {

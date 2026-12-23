@@ -28,3 +28,6 @@ jobs:
 
       - name: Build
         run: bun run build
+
+      - name: Smoke test the packed tarball
+        run: bash scripts/smoke-pack.sh
