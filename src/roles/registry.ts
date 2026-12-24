@@ -1,6 +1,10 @@
 import { readFileSync, existsSync } from "node:fs";
-import { resolve, join, dirname } from "node:path";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import yaml from "js-yaml";
+
+// Holds roles/, in both src/ and dist/.
+const BUNDLED_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 export class UnknownRoleError extends Error {
   constructor(role: string) {
@@ -30,21 +34,22 @@ interface RawConfig {
 
 export class AgentRoleRegistry {
   private readonly roles: Map<string, RoleConfig>;
-  private readonly repoRoot: string;
+  private readonly root: string;
 
+  /** Loads the bundled roles, or those of an agent-handoff checkout at repoRoot. */
   constructor(repoRoot?: string) {
-    this.repoRoot = repoRoot ?? process.cwd();
+    this.root = repoRoot ? resolve(repoRoot, "src") : BUNDLED_ROOT;
     this.roles = new Map();
     this.load();
   }
 
   private load(): void {
-    const yamlPath = resolve(this.repoRoot, "src", "roles", "agent-roles.yaml");
+    const yamlPath = resolve(this.root, "roles", "agent-roles.yaml");
     const raw = readFileSync(yamlPath, "utf-8");
     const config = yaml.load(raw) as RawConfig;
 
     for (const [role, entry] of Object.entries(config.roles)) {
-      const promptPath = resolve(this.repoRoot, "src", entry.prompt_template);
+      const promptPath = resolve(this.root, entry.prompt_template);
 
       if (!existsSync(promptPath)) {
         throw new Error(
@@ -83,9 +88,9 @@ export class AgentRoleRegistry {
 // Singleton — loaded once at startup
 let _registry: AgentRoleRegistry | null = null;
 
-export function getRegistry(repoRoot?: string): AgentRoleRegistry {
+export function getRegistry(): AgentRoleRegistry {
   if (!_registry) {
-    _registry = new AgentRoleRegistry(repoRoot);
+    _registry = new AgentRoleRegistry();
   }
   return _registry;
 }

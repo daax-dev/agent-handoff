@@ -31,7 +31,17 @@ const TOOL_COMMANDS: Record<Exclude<AgentTool, "human">, (prompt: string, handof
   "gemini":       (p) => ["gemini", "--prompt", p],
 };
 
-export function spawnAgent(tool: AgentTool, ctx: SpawnContext): SpawnResult {
+/** Starts a process; a parameter so that tests can run without starting an agent. */
+export type SpawnProcess = (
+  command: string[],
+  options: { cwd: string; stdout: "pipe"; stderr: "pipe"; env: Record<string, string | undefined> }
+) => { pid: number };
+
+export function spawnAgent(
+  tool: AgentTool,
+  ctx: SpawnContext,
+  spawnProcess: SpawnProcess = Bun.spawn
+): SpawnResult {
   if (tool === "human") {
     throw new Error("Cannot spawn a human agent — use HITL gate instead");
   }
@@ -48,8 +58,7 @@ export function spawnAgent(tool: AgentTool, ctx: SpawnContext): SpawnResult {
   const cmdFn = TOOL_COMMANDS[tool];
   if (!cmdFn) throw new Error(`No spawn command configured for tool: ${tool}`);
 
-  const [bin, ...args] = cmdFn(prompt, hPath);
-  const proc = Bun.spawn([bin, ...args], {
+  const proc = spawnProcess(cmdFn(prompt, hPath), {
     cwd: ctx.workRoot,
     stdout: "pipe",
     stderr: "pipe",

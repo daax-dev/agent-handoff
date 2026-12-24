@@ -74,7 +74,7 @@ export class HandoffContextBuilder {
     this.db = db;
     this.repoRoot = repoRoot ?? process.cwd();
     this.specStore = new SpecStore(this.repoRoot);
-    this.registry = registry ?? getRegistry(this.repoRoot);
+    this.registry = registry ?? getRegistry();
   }
 
   async build(changeSetId: string, role: string): Promise<HandoffContextPayload> {

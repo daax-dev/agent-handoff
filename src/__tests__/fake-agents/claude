@@ -1,0 +1,15 @@
+#!/bin/sh
+# Stands in for a real agent CLI while the tests run (see ../agent-guard.ts).
+# The other names in this directory are links to this file.
+dir="$(cd "$(dirname "$0")" && pwd)"
+name="$(basename "$0")"
+
+# Only `gh copilot` is an agent; pass any other gh command on.
+if [ "$name" = gh ] && [ "$1" != copilot ]; then
+  PATH="$(printf %s "$PATH" | tr ':' '\n' | grep -vxF "$dir" | paste -sd: -)"
+  exec gh "$@"
+fi
+
+echo "$name $*" >> "$dir/calls.log"
+echo "fake $name: a test tried to start a real agent" >&2
+exit 97

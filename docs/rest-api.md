@@ -1,10 +1,28 @@
 # agent-handoff REST API
 
-The agent-handoff server exposes a REST API at `http://localhost:4000` (default port). This is the integration surface for non-MCP orchestrators such as OpenClaw, custom scripts, or any HTTP client.
+The agent-handoff server exposes a REST API at `http://localhost:4000` (default address and port). This is the integration surface for non-MCP orchestrators such as OpenClaw, custom scripts, or any HTTP client.
 
 ## Authentication
 
-By default the API requires **no auth** — it is designed for local use by the UI and MCP tools. To secure the API for external callers, set the `API_TOKEN` environment variable.
+By default the API listens on `127.0.0.1` only and requires **no auth** — it is designed for local use by the UI and MCP tools. To secure the API, or to make it reachable from other machines, set the `API_TOKEN` environment variable.
+
+### Bind address
+
+`HOST` sets the address to bind (default `127.0.0.1`). A non-loopback address requires `API_TOKEN`; without it the server exits with an error:
+
+```bash
+HOST=0.0.0.0 API_TOKEN=your-secret-token agent-handoff-server
+```
+
+The server does not provide TLS. Put it behind a TLS-terminating proxy if traffic leaves a trusted network.
+
+### Request rules
+
+| Rule | Response |
+|---|---|
+| Bound to loopback: `Host` must be `localhost`, `127.x.x.x` or `[::1]` (any port). A reverse proxy must send one of these. | `403` |
+| `POST`, `PUT`, `PATCH`, `DELETE` with an `Origin` header: it must be `http://localhost` or `http://127.0.0.1` on port 4000–4009, 4173 or 5173–5182. Clients that send no `Origin` (CLI, curl, scripts) are unaffected. | `403` |
+| `POST`, `PUT`, `PATCH`, `DELETE` with a body: `Content-Type` must be `application/json`. | `415` |
 
 ### Setup
 

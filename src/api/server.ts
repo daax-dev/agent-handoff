@@ -15,12 +15,14 @@ import { mcpServersRoute } from "./routes/mcp-servers.js";
 import { skillsRoute } from "./routes/skills.js";
 import { rolesRoute } from "./routes/roles.js";
 import { json, notFound } from "./response.js";
-
-function isAllowedOrigin(origin: string | null): boolean {
-  if (!origin) return false;
-  // Allow API server ports (4000-4009) or Vite UI dev-server ports (5173-5182)
-  return /^http:\/\/(localhost|127\.0\.0\.1):(400[0-9]|517[3-9]|518[0-2])$/.test(origin);
-}
+import {
+  assertBindAllowed,
+  checkHost,
+  checkWrite,
+  isAllowedOrigin,
+  resolveHostname,
+  tokenMatches,
+} from "./request-policy.js";
 
 // Narrower predicate used only for bearer-auth exemption when
 // API_TOKEN_ALLOW_UI_ORIGIN_BYPASS=1 is explicitly set.
@@ -60,6 +62,8 @@ function addCors(response: Response, origin: string | null): Response {
 
 export interface ServerOptions {
   port?: number;
+  /** Address to bind. Defaults to HOST, then 127.0.0.1. */
+  hostname?: string;
   db: Database;
   sse?: SSEBroadcaster;
   repoRoot?: string;
@@ -72,10 +76,16 @@ export function createApiServer(options: ServerOptions) {
   const port = options.port ?? parseInt(process.env.PORT ?? "4000", 10);
   const apiToken = process.env.API_TOKEN || "";
   const allowUiOriginBypass = process.env.API_TOKEN_ALLOW_UI_ORIGIN_BYPASS === "1";
+  const hostname = resolveHostname(options.hostname);
+  assertBindAllowed(hostname, apiToken);
 
   const server = Bun.serve({
     port,
+    hostname,
     async fetch(req) {
+      const hostRejection = checkHost(req, hostname);
+      if (hostRejection) return hostRejection;
+
       const url = new URL(req.url);
       const path = url.pathname;
       const origin = req.headers.get("Origin");
@@ -90,6 +100,9 @@ export function createApiServer(options: ServerOptions) {
         return addCors(json({ ok: true, ts: new Date().toISOString() }), origin);
       }
 
+      const writeRejection = checkWrite(req);
+      if (writeRejection) return addCors(writeRejection, origin);
+
       // Bearer token auth — opt-in when API_TOKEN is set.
       // By default ALL routes (except health and OPTIONS) require the token.
       // Set API_TOKEN_ALLOW_UI_ORIGIN_BYPASS=1 to also exempt Vite UI dev-server
@@ -101,7 +114,7 @@ export function createApiServer(options: ServerOptions) {
         const parts = authHeader.trim().split(/\s+/);
         const scheme = parts[0] ?? "";
         const token = parts[1] ?? "";
-        if (scheme.toLowerCase() !== "bearer" || token !== apiToken) {
+        if (scheme.toLowerCase() !== "bearer" || !tokenMatches(token, apiToken)) {
           const unauth = new Response(
             JSON.stringify({ error: "Unauthorized", code: "UNAUTHORIZED" }),
             {
@@ -199,6 +212,13 @@ export function createApiServer(options: ServerOptions) {
 if (import.meta.main) {
   const { getDb } = await import("../db.js");
   const db = getDb();
-  const { server } = createApiServer({ db });
-  console.log(`API server listening on http://localhost:${server.port}`);
+  try {
+    const { server } = createApiServer({ db });
+    const { hostname = "localhost" } = server;
+    const host = hostname.includes(":") ? `[${hostname}]` : hostname;
+    console.log(`API server listening on http://${host}:${server.port}`);
+  } catch (e) {
+    console.error(`Error: ${e instanceof Error ? e.message : String(e)}`);
+    process.exit(1);
+  }
 }

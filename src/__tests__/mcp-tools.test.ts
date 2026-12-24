@@ -1,4 +1,4 @@
-import { describe, test, expect, beforeEach, afterEach } from "bun:test";
+import { describe, test, expect, beforeEach, afterEach, afterAll } from "bun:test";
 import type { Database } from "bun:sqlite";
 import { resolve } from "node:path";
 import { openTestDb } from "../db.js";
@@ -12,12 +12,15 @@ import { handleApproveChangeSet } from "../mcp-tools/approve-change-set.js";
 import { handleGetHandoffContext } from "../mcp-tools/get-handoff-context.js";
 import { TOTAL_TOKEN_BUDGET } from "../context/slots.js";
 import { resetRegistry } from "../roles/registry.js";
-import { existsSync } from "node:fs";
+import { existsSync, rmSync } from "node:fs";
 import { createCheckRun, updateCheckRun } from "../domain/check-run.js";
 import { REQUIRED_CHECK_NAMES } from "../checks/check-config.js";
+import { createGitRepo } from "./git-repo.js";
 
 const MIGRATIONS_DIR = resolve(process.cwd(), "migrations");
 const REPO_ROOT = resolve(process.cwd());
+// create_change_set adds a git worktree, so it gets a repo of its own.
+const GIT_REPO = createGitRepo();
 
 let db: Database;
 
@@ -42,13 +45,15 @@ beforeEach(() => {
 afterEach(async () => {
   // Clean up any worktrees created during tests
   const { WorktreeManager } = await import("../worktree/manager.js");
-  const wm = new WorktreeManager(REPO_ROOT);
+  const wm = new WorktreeManager(GIT_REPO);
   for (const taskId of ["TSK_900001", "TSK_900002"]) {
     await wm.teardown(taskId, { deleteBranch: true }).catch(() => {});
   }
   db.close();
   resetRegistry();
 });
+
+afterAll(() => rmSync(GIT_REPO, { recursive: true, force: true }));
 
 // ---------------------------------------------------------------------------
 // create_change_set
@@ -59,7 +64,7 @@ describe("create_change_set MCP tool", () => {
     const result = await handleCreateChangeSet(
       { taskId: "TSK_900001", title: "MCP tool test CS" },
       db,
-      REPO_ROOT
+      GIT_REPO
     );
     const data = parse(result);
     expect(data.changeSetId).toMatch(/^chg_\d{6}$/);
@@ -78,7 +83,7 @@ describe("create_change_set MCP tool", () => {
     const result = await handleCreateChangeSet(
       { taskId: "INVALID", title: "Bad" },
       db,
-      REPO_ROOT
+      GIT_REPO
     );
     const data = parse(result);
     expect(data.error).toBeTruthy();
