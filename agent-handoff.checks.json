@@ -1,0 +1,6 @@
+{
+  "checks": [
+    { "name": "typecheck", "command": "bun install --frozen-lockfile && bun run typecheck" },
+    { "name": "test", "command": "bun run test && bun run test:integration" }
+  ]
+}
