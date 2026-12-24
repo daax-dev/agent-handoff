@@ -243,6 +243,26 @@ agent-handoff export chg_000001             # push branch + open GitHub PR
 | `agent-handoff workflow run <file>` | Run a code-as-orchestrator workflow |
 | `agent-handoff workflow list` | List workflows in `.claude/workflows/` |
 
+**Required checks.** Submitting a ChangeSet for review runs the project's checks in its
+worktree; `approve_change_set` is refused until they pass on the branch's last commit. The
+defaults are `bun run typecheck`, `bun run lint` and `bun test`. To replace them, commit
+`agent-handoff.checks.json` to the root of the **target branch**:
+
+```json
+{
+  "timeoutSeconds": 600,
+  "checks": [
+    { "name": "test", "command": "go test ./..." },
+    { "name": "lint", "command": "golangci-lint run", "timeoutSeconds": 120, "required": false }
+  ]
+}
+```
+
+`name` is `typecheck`, `lint`, `test`, `security` or `custom`, each used once. A copy of the
+file in the change under review is ignored. Checks run with your own permissions, not in a
+sandbox. Approving in the dashboard or with `agent-handoff approve` is a human decision and
+does not require them.
+
 Global flags:
 ```bash
 --url <url>     # REST API URL (overrides AGENT_HANDOFF_URL)
