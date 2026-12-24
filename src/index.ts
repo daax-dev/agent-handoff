@@ -22,10 +22,11 @@ import { handleLogDecision } from "./mcp-tools/log-decision.js";
 import { handleClaimTask, handleCompleteTask } from "./mcp-tools/claim-task.js";
 import { registerSession, heartbeat, disconnectSession } from "./domain/agent-session.js";
 import { getDb } from "./db.js";
+import { PACKAGE_VERSION } from "./package-info.js";
 
 const server = new McpServer({
   name: "agent-handoff",
-  version: "0.1.0",
+  version: PACKAGE_VERSION,
 });
 
 // Tool: handoff_task
@@ -174,7 +175,7 @@ server.tool(
 
 server.tool(
   "submit_for_review",
-  "Submit a ChangeSet for review, transitioning it from 'implementing' to 'reviewing'. Call this when implementation is complete and ready for agent code review.",
+  "Submit a ChangeSet for review, transitioning it from 'implementing' to 'reviewing', and start the project's checks. Commit everything first: the checks run on the branch's last commit. Call this when implementation is complete and ready for agent code review, and again after a fix during review.",
   {
     changeSetId: z.string().describe("ChangeSet ID (chg_XXXXXX) to submit for review"),
   },
@@ -217,7 +218,7 @@ server.tool(
 
 server.tool(
   "approve_change_set",
-  "Approve a ChangeSet, transitioning it from 'reviewing' to 'approved'. Use this only when all blocking issues are resolved and the implementation meets the acceptance criteria.",
+  "Approve a ChangeSet, transitioning it from 'reviewing' to 'approved'. Refused until the required checks have passed on the last commit. Use this only when all blocking issues are resolved and the implementation meets the acceptance criteria.",
   {
     changeSetId: z.string().describe("ChangeSet ID to approve"),
     summary: z.string().describe("Summary of the review outcome and why the ChangeSet is approved"),

@@ -1,12 +1,12 @@
 import { spawn } from "child_process";
-import type { AgentName, SpawnOptions, SpawnResult } from "../types.js";
+import type { AgentName, ParsedOutput, SpawnOptions, SpawnResult } from "../types.js";
 
 export abstract class BaseAdapter {
   abstract readonly name: AgentName;
   abstract readonly command: string;
 
   abstract buildArgs(prompt: string, options?: SpawnOptions): string[];
-  abstract parseOutput(stdout: string): { text: string; structured?: unknown };
+  abstract parseOutput(stdout: string): ParsedOutput;
 
   async run(prompt: string, options?: SpawnOptions): Promise<SpawnResult> {
     const args = this.buildArgs(prompt, options);
@@ -18,6 +18,10 @@ export abstract class BaseAdapter {
         stdio: ["pipe", "pipe", "pipe"],
         env: { ...process.env },
       });
+
+      // The prompt is in the arguments: an agent that reads stdin must see its end.
+      proc.stdin?.on("error", () => {}); // the agent may exit without reading
+      proc.stdin?.end();
 
       let stdout = "";
       let stderr = "";

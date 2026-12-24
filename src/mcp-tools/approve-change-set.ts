@@ -1,22 +1,17 @@
 import type { Database } from "bun:sqlite";
 import { InvalidTransitionError } from "../fsm/errors.js";
 import { HITLGate, HITLPendingError } from "../fsm/hitl.js";
-import { allRequiredPassed } from "../domain/check-run.js";
-import { REQUIRED_CHECK_NAMES } from "../checks/check-config.js";
+import { approvalBlocker } from "../checks/review-checks.js";
 import { broadcaster } from "../api/sse.js";
 
 import { mcpText, mcpError } from "./response.js";
 
 interface Input { changeSetId: string; summary: string }
 
-export async function handleApproveChangeSet(args: Input, db: Database) {
+export async function handleApproveChangeSet(args: Input, db: Database, repoRoot = process.cwd()) {
   // Guard: all required checks must have passed
-  if (!allRequiredPassed(db, args.changeSetId, REQUIRED_CHECK_NAMES)) {
-    return mcpError({
-      error: "required checks failed: all required checks must pass before approval",
-      changeSetId: args.changeSetId,
-    });
-  }
+  const blocker = approvalBlocker(db, args.changeSetId, repoRoot);
+  if (blocker) return mcpError({ error: blocker, changeSetId: args.changeSetId });
 
   const gate = new HITLGate(db, broadcaster);
   try {

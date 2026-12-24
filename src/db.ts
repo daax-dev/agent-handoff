@@ -18,6 +18,8 @@ export function getDb(overridePath?: string): Database {
   }
 
   _db = new Database(dbPath);
+  // Several servers and check workers share this file.
+  _db.exec("PRAGMA busy_timeout = 5000;");
   _db.exec("PRAGMA journal_mode = WAL;");
   _db.exec("PRAGMA foreign_keys = ON;");
   runMigrations(_db);

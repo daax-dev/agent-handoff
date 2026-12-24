@@ -2,12 +2,19 @@ import type { Database } from "bun:sqlite";
 import { getSession, markBusy, markWaiting, heartbeat } from "../domain/agent-session.js";
 import { HandoffContextBuilder } from "../context/handoff-context.js";
 import { AgentRoleRegistry } from "../roles/registry.js";
+import { FSMEngine } from "../fsm/engine.js";
 import { mcpText, mcpError } from "./response.js";
 
 interface ClaimTaskInput {
   sessionId: string;
   repoRoot?: string;
 }
+
+/** Claiming one of these is the start of the work, which submit_for_review requires. */
+const START_TRIGGERS: Record<string, { roles: string[]; trigger: string }> = {
+  planned: { roles: ["implementer"], trigger: "assign_implementer" },
+  changes_requested: { roles: ["implementer", "fixer"], trigger: "pick_up_revision" },
+};
 
 interface QueuedRow {
   queued_change_set_id: string | null;
@@ -43,10 +50,16 @@ export async function handleClaimTask(args: ClaimTaskInput, db: Database) {
       [args.sessionId]
     );
 
+    const cs = db
+      .query<{ status: string }, [string]>("SELECT status FROM change_sets WHERE id = ?")
+      .get(changeSetId);
+    const start = START_TRIGGERS[cs?.status ?? ""];
+    if (start?.roles.includes(role)) new FSMEngine(db).transition(changeSetId, start.trigger);
+
     // Build handoff context
     let context: unknown = null;
     try {
-      const registry = new AgentRoleRegistry(args.repoRoot ?? process.cwd());
+      const registry = new AgentRoleRegistry();
       const builder = new HandoffContextBuilder(db, args.repoRoot ?? process.cwd(), registry);
       context = await builder.build(changeSetId, role);
     } catch (e) {

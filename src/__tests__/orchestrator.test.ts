@@ -5,11 +5,11 @@ import { upsertAssignment } from "../domain/agent-assignment.js";
 import { registerSession, markBusy, getSession } from "../domain/agent-session.js";
 import { dispatchToSession } from "../orchestrator/dispatcher.js";
 import { AgentOrchestrator } from "../orchestrator/index.js";
-import { spawnAgent, isToolSpawnable } from "../orchestrator/spawner.js";
+import { spawnAgent, isToolSpawnable, type SpawnProcess } from "../orchestrator/spawner.js";
 import { handleClaimTask, handleCompleteTask } from "../mcp-tools/claim-task.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { mkdtempSync, existsSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 
 let db: Database;
 let workRoot: string;
@@ -85,19 +85,48 @@ describe("spawnAgent", () => {
     ).toThrow("Cannot spawn a human agent");
   });
 
-  it("writes handoff.md to workRoot/tasks/<id>/handoff.md", () => {
-    // We can't actually spawn claude without it being installed, so mock the spawn
-    // by checking the handoff file is written (the spawn itself will fail, that's ok in tests)
-    const ctx = { changeSetId: "chg_001", role: "implementer", handoffContent: "# Test handoff\nDo the thing.", workRoot };
-    try {
-      spawnAgent("claude-code", ctx);
-    } catch {
-      // spawn may fail if claude is not installed — that's acceptable in CI
-    }
+  const prompt = (hPath: string) =>
+    `You are working on ChangeSet chg_001 as implementer. Read the full handoff context at: ${hPath} ` +
+    "Use the MCP tools available to complete your assigned role.";
+
+  it.each([
+    ["claude-code", (h: string) => ["claude", "--dangerously-skip-permissions", "-p", prompt(h)]],
+    ["codex", (h: string) => ["codex", prompt(h)]],
+    ["cursor", (h: string) => ["cursor", h]],
+    ["copilot-cli", (h: string) => ["gh", "copilot", "suggest", prompt(h)]],
+    ["gemini", (h: string) => ["gemini", "--prompt", prompt(h)]],
+  ] as const)("%s: writes the handoff file, then runs the command in workRoot", (tool, command) => {
+    const handoffContent = "# Test handoff\nDo the thing.";
     const hPath = join(workRoot, "tasks", "chg_001", "handoff.md");
-    expect(existsSync(hPath)).toBe(true);
-    const { readFileSync } = require("node:fs");
-    expect(readFileSync(hPath, "utf-8")).toContain("# Test handoff");
+    const calls: { command: string[]; options: Parameters<SpawnProcess>[1]; handoff: string }[] = [];
+
+    const result = spawnAgent(
+      tool,
+      { changeSetId: "chg_001", role: "implementer", handoffContent, workRoot },
+      (command, options) => {
+        calls.push({ command, options, handoff: readFileSync(hPath, "utf-8") });
+        return { pid: 4242 };
+      }
+    );
+
+    expect(calls).toEqual([
+      {
+        command: command(hPath),
+        options: {
+          cwd: workRoot,
+          stdout: "pipe",
+          stderr: "pipe",
+          env: {
+            ...process.env,
+            LOCALSDLC_CHANGE_SET_ID: "chg_001",
+            LOCALSDLC_ROLE: "implementer",
+            LOCALSDLC_HANDOFF_PATH: hPath,
+          },
+        },
+        handoff: handoffContent,
+      },
+    ]);
+    expect(result).toEqual({ pid: 4242, handoffPath: hPath });
   });
 });
 

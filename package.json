@@ -29,6 +29,7 @@
     "dist",
     "docs",
     "examples",
+    "migrations",
     "README.md"
   ],
   "repository": {
@@ -49,11 +50,14 @@
     "dev:web": "bash scripts/dev-web.sh",
     "dev:api": "bun run src/api/server.ts",
     "dev:ui": "bun --cwd ui run dev",
-    "build": "tsc -p tsconfig.build.json && { printf '#!/usr/bin/env bun\\n'; cat dist/index.js; } > dist/index.js.tmp && mv dist/index.js.tmp dist/index.js && chmod +x dist/index.js && { printf '#!/usr/bin/env node\\n'; awk 'NR == 1 && /^#!/ { next } { print }' dist/cli/localsdlc.js; } > dist/cli/localsdlc.js.tmp && mv dist/cli/localsdlc.js.tmp dist/cli/localsdlc.js && chmod +x dist/cli/localsdlc.js && { printf '#!/usr/bin/env bun\\n'; cat dist/api/server.js; } > dist/api/server.js.tmp && mv dist/api/server.js.tmp dist/api/server.js && chmod +x dist/api/server.js",
+    "build": "tsc -p tsconfig.build.json && { printf '#!/usr/bin/env bun\\n'; cat dist/index.js; } > dist/index.js.tmp && mv dist/index.js.tmp dist/index.js && chmod +x dist/index.js && { printf '#!/usr/bin/env node\\n'; awk 'NR == 1 && /^#!/ { next } { print }' dist/cli/localsdlc.js; } > dist/cli/localsdlc.js.tmp && mv dist/cli/localsdlc.js.tmp dist/cli/localsdlc.js && chmod +x dist/cli/localsdlc.js && { printf '#!/usr/bin/env bun\\n'; cat dist/api/server.js; } > dist/api/server.js.tmp && mv dist/api/server.js.tmp dist/api/server.js && chmod +x dist/api/server.js && cp src/roles/*.yaml dist/roles/ && cp -R src/roles/prompts dist/roles/",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:bun": "bun run test",
-    "test:api": "bun test src/__tests__/api.test.ts",
+    "test:integration": "PATH=\"$PWD/src/__tests__/fake-agents:$PATH\" bun test ./src/__tests__",
+    "test:pack": "bash scripts/smoke-pack.sh",
+    "test:pack:cleanup": "bun test ./scripts/smoke-pack.test.ts",
+    "test:api": "PATH=\"$PWD/src/__tests__/fake-agents:$PATH\" bun test src/__tests__/api.test.ts",
     "verify-provenance": "bun run scripts/verify-provenance.ts",
     "prepublishOnly": "bun run build"
   },

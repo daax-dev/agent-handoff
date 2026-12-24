@@ -16,6 +16,8 @@ export const CheckRunSchema = z.object({
   completed_at: z.string().nullable(),
   output_sha256: z.string().nullable().optional(),
   subject_commit: z.string().nullable().optional(),
+  command: z.string().nullable().optional(),
+  expires_at: z.string().nullable().optional(),
 });
 
 export type CheckRun = z.infer<typeof CheckRunSchema>;
@@ -64,14 +66,15 @@ function nextId(db: Database): string {
 export function createCheckRun(
   db: Database,
   changeSetId: string,
-  name: CheckRunName
+  name: CheckRunName,
+  details: { command?: string; expiresAt?: string } = {}
 ): CheckRun {
   const id = nextId(db);
   const now = new Date().toISOString();
   db.run(
-    `INSERT INTO check_runs (id, change_set_id, name, status, output, exit_code, started_at, completed_at)
-     VALUES (?, ?, ?, 'pending', NULL, NULL, ?, NULL)`,
-    [id, changeSetId, name, now]
+    `INSERT INTO check_runs (id, change_set_id, name, status, output, exit_code, started_at, completed_at, command, expires_at)
+     VALUES (?, ?, ?, 'pending', NULL, NULL, ?, NULL, ?, ?)`,
+    [id, changeSetId, name, now, details.command ?? null, details.expiresAt ?? null]
   );
   return getCheckRun(db, id)!;
 }
@@ -85,7 +88,7 @@ export function getCheckRun(db: Database, id: string): CheckRun | null {
 export function updateCheckRun(
   db: Database,
   id: string,
-  updates: { status: CheckRunStatus; output?: string; exitCode?: number; completedAt?: string; worktreePath?: string }
+  updates: { status: CheckRunStatus; output?: string; exitCode?: number; completedAt?: string; worktreePath?: string; subjectCommit?: string }
 ): CheckRun {
   // Compute content-addressing fields for all terminal status updates.
   const isTerminal = updates.status === "passed" || updates.status === "failed";
@@ -101,7 +104,7 @@ export function updateCheckRun(
       }
     }
     try {
-      subjectCommit = getGitHead(updates.worktreePath);
+      subjectCommit = updates.subjectCommit ?? getGitHead(updates.worktreePath);
     } catch (err) {
       process.stderr.write(`[check-run] Failed to get git HEAD: ${err}\n`);
     }
@@ -194,19 +197,22 @@ export function updateCheckRun(
 export function listCheckRuns(db: Database, changeSetId: string): CheckRun[] {
   return db
     .query<CheckRun, [string]>(
-      "SELECT * FROM check_runs WHERE change_set_id = ? ORDER BY started_at ASC"
+      "SELECT * FROM check_runs WHERE change_set_id = ? ORDER BY started_at ASC, id ASC"
     )
     .all(changeSetId);
 }
 
+export function latestCheckRun(db: Database, changeSetId: string, name: CheckRunName): CheckRun | null {
+  return db
+    .query<CheckRun, [string, string]>(
+      "SELECT * FROM check_runs WHERE change_set_id = ? AND name = ? ORDER BY started_at DESC, id DESC LIMIT 1"
+    )
+    .get(changeSetId, name);
+}
+
 export function allRequiredPassed(db: Database, changeSetId: string, requiredNames: CheckRunName[]): boolean {
   for (const name of requiredNames) {
-    const run = db
-      .query<{ status: string }, [string, string]>(
-        "SELECT status FROM check_runs WHERE change_set_id = ? AND name = ? ORDER BY started_at DESC LIMIT 1"
-      )
-      .get(changeSetId, name);
-    if (!run || run.status !== "passed") return false;
+    if (latestCheckRun(db, changeSetId, name)?.status !== "passed") return false;
   }
   return true;
 }

@@ -16,6 +16,7 @@ import {
 } from "../../domain/change-set.js";
 import { InvalidTransitionError } from "../../fsm/errors.js";
 import { FSMEngine } from "../../fsm/engine.js";
+import { submitForReview } from "../../checks/review-checks.js";
 import { HITLGate, HITLPendingError } from "../../fsm/hitl.js";
 import { PRBodyBuilder } from "../../bridge/pr-body-builder.js";
 import { SpecStore } from "../../spec/store.js";
@@ -119,6 +120,10 @@ export function changeSetRoutes(
         const cs = getChangeSet(db, id);
         if (!cs) return notFound("ChangeSet not found");
         try {
+          if (b.trigger === "submit_for_review") {
+            const { checks } = submitForReview(db, id, repoRoot ?? process.cwd(), sse);
+            return json({ ...getChangeSet(db, id), checks });
+          }
           const gate = new HITLGate(db, sse);
           const result = gate.transition(id, b.trigger);
           if (result.status === "pending") {

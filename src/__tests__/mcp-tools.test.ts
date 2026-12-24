@@ -1,4 +1,4 @@
-import { describe, test, expect, beforeEach, afterEach } from "bun:test";
+import { describe, test, expect, beforeEach, afterEach, afterAll } from "bun:test";
 import type { Database } from "bun:sqlite";
 import { resolve } from "node:path";
 import { openTestDb } from "../db.js";
@@ -12,12 +12,15 @@ import { handleApproveChangeSet } from "../mcp-tools/approve-change-set.js";
 import { handleGetHandoffContext } from "../mcp-tools/get-handoff-context.js";
 import { TOTAL_TOKEN_BUDGET } from "../context/slots.js";
 import { resetRegistry } from "../roles/registry.js";
-import { existsSync } from "node:fs";
+import { existsSync, rmSync } from "node:fs";
 import { createCheckRun, updateCheckRun } from "../domain/check-run.js";
-import { REQUIRED_CHECK_NAMES } from "../checks/check-config.js";
+import { DEFAULT_CHECKS } from "../checks/check-config.js";
+import { createGitRepo } from "./git-repo.js";
 
 const MIGRATIONS_DIR = resolve(process.cwd(), "migrations");
 const REPO_ROOT = resolve(process.cwd());
+// create_change_set adds a git worktree, so it gets a repo of its own.
+const GIT_REPO = createGitRepo();
 
 let db: Database;
 
@@ -42,13 +45,15 @@ beforeEach(() => {
 afterEach(async () => {
   // Clean up any worktrees created during tests
   const { WorktreeManager } = await import("../worktree/manager.js");
-  const wm = new WorktreeManager(REPO_ROOT);
-  for (const taskId of ["TSK_900001", "TSK_900002"]) {
+  const wm = new WorktreeManager(GIT_REPO);
+  for (const taskId of ["TSK_900001", "TSK_900002", "TSK_900003", "TSK_900004"]) {
     await wm.teardown(taskId, { deleteBranch: true }).catch(() => {});
   }
   db.close();
   resetRegistry();
 });
+
+afterAll(() => rmSync(GIT_REPO, { recursive: true, force: true }));
 
 // ---------------------------------------------------------------------------
 // create_change_set
@@ -59,7 +64,7 @@ describe("create_change_set MCP tool", () => {
     const result = await handleCreateChangeSet(
       { taskId: "TSK_900001", title: "MCP tool test CS" },
       db,
-      REPO_ROOT
+      GIT_REPO
     );
     const data = parse(result);
     expect(data.changeSetId).toMatch(/^chg_\d{6}$/);
@@ -78,7 +83,7 @@ describe("create_change_set MCP tool", () => {
     const result = await handleCreateChangeSet(
       { taskId: "INVALID", title: "Bad" },
       db,
-      REPO_ROOT
+      GIT_REPO
     );
     const data = parse(result);
     expect(data.error).toBeTruthy();
@@ -199,29 +204,36 @@ describe("request_changes MCP tool", () => {
 // approve_change_set
 // ---------------------------------------------------------------------------
 
-function seedPassedChecks(db: Database, changeSetId: string) {
-  for (const name of REQUIRED_CHECK_NAMES) {
-    const run = createCheckRun(db, changeSetId, name);
+// Approval compares the checks with the change's branch, so these change sets have one.
+async function newReviewingCs(taskId: string): Promise<{ id: string; worktree: string }> {
+  const created = parse(await handleCreateChangeSet({ taskId, title: "Approval" }, db, GIT_REPO));
+  const fsm = new FSMEngine(db);
+  fsm.transition(created.changeSetId, "assign_implementer");
+  fsm.transition(created.changeSetId, "submit_for_review");
+  return { id: created.changeSetId, worktree: created.worktreePath };
+}
+
+function seedPassedChecks(db: Database, cs: { id: string; worktree: string }) {
+  for (const { name, command } of DEFAULT_CHECKS) {
+    const run = createCheckRun(db, cs.id, name, { command });
     updateCheckRun(db, run.id, {
       status: "passed",
       exitCode: 0,
       completedAt: new Date().toISOString(),
+      worktreePath: cs.worktree,
     });
   }
 }
 
 describe("approve_change_set MCP tool", () => {
   test("transitions reviewing → awaiting_human_approval (HITL gates approve trigger)", async () => {
-    const cs = newCs(db, "040");
-    const fsm = new FSMEngine(db);
-    fsm.transition(cs.id, "plan_accepted");
-    fsm.transition(cs.id, "assign_implementer");
-    fsm.transition(cs.id, "submit_for_review");
-    seedPassedChecks(db, cs.id);
+    const cs = await newReviewingCs("TSK_900003");
+    seedPassedChecks(db, cs);
 
     const result = await handleApproveChangeSet(
       { changeSetId: cs.id, summary: "LGTM" },
-      db
+      db,
+      GIT_REPO
     );
     const data = parse(result);
     expect(result.isError).toBeFalsy();
@@ -232,16 +244,13 @@ describe("approve_change_set MCP tool", () => {
   test("transitions reviewing → approved when HITL disabled", async () => {
     process.env.LOCALSDLC_HITL_ENABLED = "false";
     try {
-      const cs = newCs(db, "043");
-      const fsm = new FSMEngine(db);
-      fsm.transition(cs.id, "plan_accepted");
-      fsm.transition(cs.id, "assign_implementer");
-      fsm.transition(cs.id, "submit_for_review");
-      seedPassedChecks(db, cs.id);
+      const cs = await newReviewingCs("TSK_900003");
+      seedPassedChecks(db, cs);
 
       const result = await handleApproveChangeSet(
         { changeSetId: cs.id, summary: "LGTM" },
-        db
+        db,
+        GIT_REPO
       );
       const data = parse(result);
       expect(result.isError).toBeFalsy();
@@ -252,18 +261,15 @@ describe("approve_change_set MCP tool", () => {
   });
 
   test("returns error when required checks have not passed", async () => {
-    const cs = newCs(db, "042");
-    const fsm = new FSMEngine(db);
-    fsm.transition(cs.id, "plan_accepted");
-    fsm.transition(cs.id, "assign_implementer");
-    fsm.transition(cs.id, "submit_for_review");
+    const cs = await newReviewingCs("TSK_900004");
     // Seed a failed check
     const run = createCheckRun(db, cs.id, "typecheck");
     updateCheckRun(db, run.id, { status: "failed", exitCode: 1, completedAt: new Date().toISOString() });
 
     const result = await handleApproveChangeSet(
       { changeSetId: cs.id, summary: "LGTM" },
-      db
+      db,
+      GIT_REPO
     );
     const data = parse(result);
     expect(data.error).toContain("required checks failed");
@@ -274,7 +280,8 @@ describe("approve_change_set MCP tool", () => {
     const cs = newCs(db, "041"); // draft, no checks seeded
     const result = await handleApproveChangeSet(
       { changeSetId: cs.id, summary: "LGTM" },
-      db
+      db,
+      GIT_REPO
     );
     expect(result.isError).toBe(true);
   });

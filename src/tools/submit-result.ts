@@ -21,7 +21,8 @@ export async function handleSubmitResult(args: SubmitResultInput) {
   const completedAt = new Date().toISOString();
   const durationMs = job.startedAt ? Date.now() - new Date(job.startedAt).getTime() : 0;
 
-  updateJob(args.jobId, {
+  // A job cancelled in the meantime stays cancelled
+  const updated = updateJob(args.jobId, {
     status: args.status,
     completedAt,
     stdout: args.output,
@@ -37,7 +38,7 @@ export async function handleSubmitResult(args: SubmitResultInput) {
     transport: "pool",
     workerId: args.workerId,
     workerName: worker.name,
-    status: args.status,
+    status: updated?.status ?? args.status,
     durationMs,
     error: args.error,
   });

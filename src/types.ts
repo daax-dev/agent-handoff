@@ -1,3 +1,4 @@
+import type { DodCriterion } from "./a2a/handshake.js";
 import type { Finding, StoredFinding } from "./lib/inspect-output.js";
 
 export type AgentName = "claude" | "codex" | "gemini" | "copilot" | "opencode";
@@ -13,6 +14,18 @@ export type JobStatus =
   | "timed_out"
   | "secret-blocked"
   | "verification-required";
+
+/** What an adapter reads from the output of an agent. */
+export interface ParsedOutput {
+  /** The reply, or the raw output when it is not in the expected format. */
+  text: string;
+  structured?: unknown;
+  /** Set when the output itself reports a failure, whatever the exit code. */
+  error?: string;
+}
+
+/** "unverified": criteria were given, but no receiver evaluated them. */
+export type HandshakeStatus = "pending" | "accepted" | "unverified" | "rejected";
 
 export type TransportMode = "cli" | "a2a" | "pool";
 
@@ -58,7 +71,9 @@ export interface Job {
   // Context serialization (#18)
   contextPayload?: string;
   // Handshake (#19)
-  handshakeStatus?: "pending" | "accepted" | "rejected";
+  /** Definition of Done, shown to the receiving agent */
+  dodCriteria?: DodCriterion[];
+  handshakeStatus?: HandshakeStatus;
   handshakeRejectionReason?: string;
   /** SPIFFE ID of the sending agent; stored for future SVID-based verification */
   senderSpiffeId?: string;
@@ -72,7 +87,7 @@ export interface Job {
 /** Immutable snapshot of a Job's pre-handshake state, used to roll back on retry exhaustion. */
 export interface JobSnapshot {
   status: JobStatus;
-  handshakeStatus?: "pending" | "accepted" | "rejected";
+  handshakeStatus?: HandshakeStatus;
   handshakeRejectionReason?: string;
   error?: string;
 }
@@ -241,6 +256,7 @@ export type HandoffEventType =
   // Handshake events (#19)
   | "handshake_proposed"
   | "handshake_accepted"
+  | "handshake_unverified"
   | "handshake_rejected"
   | "handshake_ack_timeout"
   // Retry events (#6)

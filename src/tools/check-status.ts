@@ -21,6 +21,7 @@ export async function handleCheckStatus(args: CheckStatusInput) {
         agent: job.agent,
         agentUrl: job.agentUrl,
         durationMs: job.completedAt ? new Date(job.completedAt).getTime() - new Date(job.startedAt!).getTime() : durationMs,
+        handshakeStatus: job.handshakeStatus,
         error: job.error,
       }, null, 2),
     }],

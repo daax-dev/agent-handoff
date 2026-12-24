@@ -16,8 +16,11 @@ node_modules/
 # Logs
 .logs/
 
-# Lock files
-bun.lock
+# Calls recorded by the test agent guard
+src/__tests__/fake-agents/calls.log
+
+# Lock files (the root bun.lock is tracked)
+ui/bun.lock
 package-lock.json
 
 # Coverage

@@ -19,11 +19,11 @@ export default defineConfig({
     port: uiPort,
     proxy: {
       "/api": {
-        target: `http://localhost:${apiPort}`,
+        target: `http://127.0.0.1:${apiPort}`,
         changeOrigin: true,
       },
       "/events": {
-        target: `http://localhost:${apiPort}`,
+        target: `http://127.0.0.1:${apiPort}`,
         changeOrigin: true,
         ws: false,
       },

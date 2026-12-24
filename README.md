@@ -212,7 +212,7 @@ The CLI lets you create and track ChangeSets. A **ChangeSet** is a unit of track
 **Start the server (Terminal 1):**
 ```bash
 agent-handoff-server
-# → API server listening on http://localhost:4000
+# → API server listening on http://127.0.0.1:4000
 ```
 
 **Use the CLI (Terminal 2):**
@@ -242,6 +242,26 @@ agent-handoff export chg_000001             # push branch + open GitHub PR
 | `agent-handoff import-issue <url>` | Import a GitHub issue as a task |
 | `agent-handoff workflow run <file>` | Run a code-as-orchestrator workflow |
 | `agent-handoff workflow list` | List workflows in `.claude/workflows/` |
+
+**Required checks.** Submitting a ChangeSet for review runs the project's checks in its
+worktree; `approve_change_set` is refused until they pass on the branch's last commit. The
+defaults are `bun run typecheck`, `bun run lint` and `bun test`. To replace them, commit
+`agent-handoff.checks.json` to the root of the **target branch**:
+
+```json
+{
+  "timeoutSeconds": 600,
+  "checks": [
+    { "name": "test", "command": "go test ./..." },
+    { "name": "lint", "command": "golangci-lint run", "timeoutSeconds": 120, "required": false }
+  ]
+}
+```
+
+`name` is `typecheck`, `lint`, `test`, `security` or `custom`, each used once. A copy of the
+file in the change under review is ignored. Checks run with your own permissions, not in a
+sandbox. Approving in the dashboard or with `agent-handoff approve` is a human decision and
+does not require them.
 
 Global flags:
 ```bash
@@ -393,7 +413,7 @@ Payloads are deflate-compressed and base64-encoded. Limits: 50 KB compressed, 50
 
 ### Definition of Done handshake
 
-Require the receiving agent to commit to criteria before the task starts. If a required criterion can't be met, the handoff fails immediately.
+CLI and pool agents are shown the criteria with the prompt. When `RECEIVER_CAPABILITIES` is set they are also checked before the task starts: if a required criterion can't be met, the handoff fails immediately. When it is unset nothing checks them, and `handshakeStatus` is `unverified` rather than `accepted`.
 
 ```
 handoff_task({
@@ -429,7 +449,7 @@ handoff_task({
 
 | Variable | Default | Purpose |
 |----------|---------|---------|
-| `RECEIVER_CAPABILITIES` | _(unset)_ | Comma-separated capability IDs for local DoD evaluation. When unset, `dodCriteria` handshakes are accepted locally. |
+| `RECEIVER_CAPABILITIES` | _(unset)_ | Comma-separated capability IDs for local DoD evaluation. When unset, the task is dispatched with `handshakeStatus: "unverified"`. |
 | `HAWKEYE_URL` | _(unset)_ | HTTP endpoint to POST a warning when a handshake times out. Best-effort. |
 | `HANDOFF_LOG_PROMPTS` | `false` | Set `"true"` to include prompt text (≤500 chars) in logs. Redacted by default. |
 | `HANDOFF_LOG_DIR` | `.logs/handoffs` | Directory for JSONL event logs. |
@@ -439,6 +459,7 @@ handoff_task({
 | Variable | Default | Purpose |
 |----------|---------|---------|
 | `PORT` | `4000` | Port the REST API listens on |
+| `HOST` | `127.0.0.1` | Address the REST API binds to. Any non-loopback address (e.g. `0.0.0.0`) requires `API_TOKEN`; without it the server refuses to start. |
 | `API_TOKEN` | _(unset)_ | When set, all requests require `Authorization: Bearer <token>`. Health endpoint is always exempt. |
 | `API_TOKEN_ALLOW_UI_ORIGIN_BYPASS` | `0` | Set `"1"` to exempt Vite dev-server origins (ports 5173–5182) from token auth when on loopback. Not for production use behind a reverse proxy. |
 
@@ -507,11 +528,13 @@ All job state is in-memory and resets on server restart.
 ## Development
 
 ```bash
-bun run test       # run all tests (vitest)
-bun run typecheck  # tsc --noEmit
+bun run test              # unit tests in tests/ (vitest)
+bun run test:integration  # API, FSM, HITL and MCP tool tests in src/__tests__/ (bun)
+bun run test:pack         # install the packed tarball elsewhere and use it
+bun run typecheck         # tsc --noEmit
 ```
 
-Test files live in `tests/`. To add a CLI adapter:
+Use the bun version in `.bun-version`; CI and releases do. To add a CLI adapter:
 1. Create `src/cli/<name>.ts` extending `BaseAdapter` — implement `buildArgs()` and `parseOutput()`
 2. Add the agent name to `AgentName` in `src/types.ts`
 3. Register in `src/cli/registry.ts`
